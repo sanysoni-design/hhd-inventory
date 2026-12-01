@@ -139,7 +139,7 @@ update public.role_permissions
 -- Return only on-roll people who actually have the Custodian role at this site.
 create or replace function public.hhd_list_allocatable_employees(p_site_code text)
 returns jsonb language plpgsql stable security definer
-set search_path=public,auth,pg_temp as $
+set search_path=public,auth,pg_temp as $$
 declare v_scope text; v_employee text; v_rows jsonb;
 begin
   v_scope:=public.hhd_permission_scope('distribution','view',p_site_code);
@@ -162,7 +162,7 @@ begin
     )
     and (v_scope<>'own' or e.employee_id=v_employee);
   return v_rows;
-end; $;
+end; $$;
 
 
 -- Obsolete Asset Manager virtual mapping is disabled. Asset Manager performs only HOTO.
