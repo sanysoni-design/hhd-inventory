@@ -178,6 +178,8 @@ export default function OperationsLiveWorkspace() {
   const [templateMember, setTemplateMember] = useState({ employee_id: '', authorized_quantity: 1 });
   const [allocationEdits, setAllocationEdits] = useState({});
   const [allocationReasons, setAllocationReasons] = useState({});
+  const [allocationCustodianEdits, setAllocationCustodianEdits] = useState({});
+  const [dailyCustodianForm, setDailyCustodianForm] = useState({ run_id: '', employee_id: '', authorized_quantity: 1, reason: '' });
   const [custodianScanForm, setCustodianScanForm] = useState({ allocation_id: '', scan_value: '' });
   const [custodianCameraKey, setCustodianCameraKey] = useState(0);
   const [userForm, setUserForm] = useState({ email: '', login_id: '', employee_id: '', full_name: '', role_code: 'assigned_employee', site_code: '', site_codes: [], designation: 'Lead', process: '', password: '' });
@@ -201,6 +203,7 @@ export default function OperationsLiveWorkspace() {
   const selectedProcess = processMaster.find((p) => p.id === processForm.process_id);
   const selectedCustodianAllocation = shiftAllocations.find((a) => a.id === custodianScanForm.allocation_id)
     || shiftAllocations.find((a) => a.status === 'active');
+  const processShiftRunOptions = [...new Map(shiftAllocations.map((a) => [a.process_shift_run_id, a])).values()];
   const selectedRoleGrants = useMemo(() => Object.fromEntries(roleData.role_permissions.filter((g) => g.role_code === selectedRole).map((g) => [g.permission_code, g])), [roleData, selectedRole]);
 
   const flash = (message, kind = 'success') => {
@@ -495,15 +498,56 @@ export default function OperationsLiveWorkspace() {
   const saveShiftQuantity = async (allocation) => {
     const quantity = Number(allocationEdits[allocation.id] ?? allocation.authorized_quantity);
     const reason = String(allocationReasons[allocation.id] || '').trim();
+    const newEmployeeId = allocationCustodianEdits[allocation.id] || allocation.employee_id;
     if (!Number.isInteger(quantity) || quantity < 1) return flash('Enter a positive whole number for the new quantity.', 'error');
-    if (!reason) return flash('Enter a reason for the shift quantity change.', 'error');
+    if (!reason) return flash('Enter a reason for the shift allocation change.', 'error');
     try {
-      const result = await operationsApi.updateProcessShiftAllocation(allocation.id, quantity, reason);
-      flash(`${allocation.employee_name}: authorization updated to ${result.authorized_quantity}. Pending: ${result.pending_quantity}.`);
+      let result;
+      if (newEmployeeId !== allocation.employee_id) {
+        result = await operationsApi.reassignProcessShiftCustodian({
+          allocation_id: allocation.id,
+          new_employee_id: newEmployeeId,
+          authorized_quantity: quantity,
+          reason,
+        });
+        flash(`${allocation.employee_name} reassigned to ${newEmployeeId}. Quantity: ${result.authorized_quantity}.`);
+      } else {
+        result = await operationsApi.updateProcessShiftAllocation(allocation.id, quantity, reason);
+        flash(`${allocation.employee_name}: authorization updated to ${result.authorized_quantity}. Pending: ${result.pending_quantity}.`);
+      }
       setAllocationEdits((current) => ({ ...current, [allocation.id]: undefined }));
       setAllocationReasons((current) => ({ ...current, [allocation.id]: '' }));
+      setAllocationCustodianEdits((current) => ({ ...current, [allocation.id]: undefined }));
       await loadSiteData(site);
     } catch (e2) { flash(e2.message || 'Shift allocation could not be updated.', 'error'); }
+  };
+
+  const addDailyCustodian = async (e) => {
+    e.preventDefault();
+    const runId = dailyCustodianForm.run_id || processShiftRunOptions[0]?.process_shift_run_id;
+    if (!runId || !dailyCustodianForm.employee_id) return flash('Select a generated process-shift run and Custodian.', 'error');
+    if (!String(dailyCustodianForm.reason || '').trim()) return flash('Enter a reason for adding this Custodian to the date-specific roster.', 'error');
+    try {
+      const result = await operationsApi.addProcessShiftCustodian({
+        process_shift_run_id: runId,
+        employee_id: dailyCustodianForm.employee_id,
+        authorized_quantity: Number(dailyCustodianForm.authorized_quantity),
+        reason: dailyCustodianForm.reason,
+      });
+      flash(`${result.employee_id} added to ${result.process}, Shift ${result.shift_code} with ${result.authorized_quantity} HHD(s).`);
+      setDailyCustodianForm({ run_id: runId, employee_id: '', authorized_quantity: 1, reason: '' });
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'Custodian could not be added to the daily shift.', 'error'); }
+  };
+
+  const cancelDailyCustodian = async (allocation) => {
+    const reason = window.prompt(`Reason for removing ${allocation.employee_name} from ${allocation.process} Shift ${allocation.shift_code} on ${workDate}:`, 'Shift roster changed');
+    if (!reason || !reason.trim()) return;
+    try {
+      await operationsApi.cancelProcessShiftCustodian(allocation.id, reason.trim());
+      flash(`${allocation.employee_name} removed from the date-specific shift allocation.`);
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'Custodian could not be removed from the shift.', 'error'); }
   };
 
   const collectCustodianDevice = async (e) => {
@@ -832,17 +876,26 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-note">Current selected weekly schedule defaults to all seven days. A saved template's process quantity is checked by the backend before it can be used.</div>
         </Panel> : null}
 
-        {(can('distribution', 'view') || can('employee_collection', 'view')) && <Panel title="Daily process / shift allocations" subtitle="Daily allocation snapshot generated from recurring templates. Allocator can change each Custodian's quantity within the process cap.">
+        {(can('distribution', 'view') || can('employee_collection', 'view')) && <Panel title="Daily process / shift allocations" subtitle="Daily roster snapshot. Changes here apply only to this work date and never silently overwrite the recurring template.">
           <div className="ol-condition-toolbar">
             <Field label="Work date"><input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)}/></Field>
             <Button tone="secondary" onClick={() => loadSiteData(site)} disabled={busy}>Generate / refresh shift runs</Button>
           </div>
-          <div className="ol-simple-table"><table><thead><tr><th>Process</th><th>Shift</th><th>Custodian</th><th>Authorized</th><th>Collected</th><th>Pending</th><th>Process cap</th>{can('distribution','update') && <th>Update</th>}</tr></thead><tbody>{shiftAllocations.map((a) => <tr key={a.id}>
-            <td>{a.process}</td><td>{a.shift_code}</td><td><strong>{a.employee_name}</strong><small>{a.employee_id}</small></td>
+          {can('distribution','create') && <form className="ol-form-grid" onSubmit={addDailyCustodian}>
+            <Field label="Process / shift for this date"><select value={dailyCustodianForm.run_id || processShiftRunOptions[0]?.process_shift_run_id || ''} onChange={(e) => setDailyCustodianForm({ ...dailyCustodianForm, run_id: e.target.value })} required><option value="">Select generated process / shift</option>{processShiftRunOptions.map((run) => <option key={run.process_shift_run_id} value={run.process_shift_run_id}>{run.process} · Shift {run.shift_code} · cap {run.process_cap}</option>)}</select></Field>
+            <Field label="Add Custodian"><select value={dailyCustodianForm.employee_id} onChange={(e) => setDailyCustodianForm({ ...dailyCustodianForm, employee_id: e.target.value })} required><option value="">Select active Custodian</option>{allocatableEmployees.map((employee) => <option key={employee.employee_id} value={employee.employee_id}>{employee.employee_name} · {employee.employee_id}</option>)}</select></Field>
+            <Field label="Authorized HHD quantity"><input type="number" min="1" step="1" value={dailyCustodianForm.authorized_quantity} onChange={(e) => setDailyCustodianForm({ ...dailyCustodianForm, authorized_quantity: e.target.value })} required/></Field>
+            <Field label="Reason for date-specific change"><input value={dailyCustodianForm.reason} onChange={(e) => setDailyCustodianForm({ ...dailyCustodianForm, reason: e.target.value })} required placeholder="Manpower / shift roster adjustment"/></Field>
+            <div className="ol-form-actions"><Button type="submit" disabled={busy || !dailyCustodianForm.employee_id}>Add Custodian to this date</Button></div>
+          </form>}
+          <div className="ol-simple-table"><table><thead><tr><th>Process</th><th>Shift</th><th>Custodian</th><th>Authorized</th><th>Collected</th><th>Pending</th><th>Process cap</th>{can('distribution','update') && <th>Actions</th>}</tr></thead><tbody>{shiftAllocations.map((a) => <tr key={a.id}>
+            <td>{a.process}</td><td>{a.shift_code}</td>
+            <td>{can('distribution','update') ? <select value={allocationCustodianEdits[a.id] ?? a.employee_id} onChange={(e) => setAllocationCustodianEdits((current) => ({ ...current, [a.id]: e.target.value }))} style={{maxWidth:190}}>{allocatableEmployees.map((employee) => <option key={employee.employee_id} value={employee.employee_id}>{employee.employee_name} · {employee.employee_id}</option>)}</select> : <><strong>{a.employee_name}</strong><small>{a.employee_id}</small></>}</td>
             <td>{can('distribution','update') ? <input type="number" min="1" step="1" style={{maxWidth:78}} value={allocationEdits[a.id] ?? a.authorized_quantity} onChange={(e) => setAllocationEdits((current) => ({ ...current, [a.id]: e.target.value }))}/> : a.authorized_quantity}</td>
             <td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td><td>{a.process_cap}</td>
-            {can('distribution','update') && <td><div className="ol-actions-inline"><input aria-label="Reason for quantity change" placeholder="Reason" style={{maxWidth:140}} value={allocationReasons[a.id] || ''} onChange={(e) => setAllocationReasons((current) => ({ ...current, [a.id]: e.target.value }))}/><Button onClick={() => saveShiftQuantity(a)} disabled={busy}>Save</Button></div></td>}
+            {can('distribution','update') && <td><div className="ol-actions-inline"><input aria-label="Reason for daily allocation change" placeholder="Reason" style={{maxWidth:130}} value={allocationReasons[a.id] || ''} onChange={(e) => setAllocationReasons((current) => ({ ...current, [a.id]: e.target.value }))}/><Button onClick={() => saveShiftQuantity(a)} disabled={busy}>Save</Button><Button tone="danger" onClick={() => cancelDailyCustodian(a)} disabled={busy || a.collected_quantity>0}>Remove</Button></div></td>}
           </tr>)}</tbody></table>{!shiftAllocations.length && <Empty title="No shift allocations" detail="Save recurring templates and generate the shift run for this work date."/>}</div>
+          {can('distribution','update') && <div className="ol-form-note">Changing a Custodian is blocked while that allocation has active collected HHDs. First complete their HOTO takeover. Removing an allocation is allowed only before any HHD has been collected.</div>}
         </Panel>}
 
         {can('distribution','view') && <Panel title="Recurring template register" subtitle="Process and shift rosters that will be copied into future daily runs.">
