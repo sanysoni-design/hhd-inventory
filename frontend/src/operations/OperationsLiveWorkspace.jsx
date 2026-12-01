@@ -913,7 +913,7 @@ export default function OperationsLiveWorkspace() {
             const employee = allocatableEmployees.find((x) => x.employee_id === c.employee_id);
             return <tr key={c.employee_id}><td>{employee?.employee_name || c.employee_id}</td><td>{c.employee_id}</td><td>{c.authorized_quantity}</td><td><Button tone="danger" onClick={() => setTemplateForm((current) => ({ ...current, custodians: current.custodians.filter((x) => x.employee_id !== c.employee_id) }))}>Remove</Button></td></tr>;
           })}</tbody></table>{!templateForm.custodians.length && <Empty title="No Custodians added" detail="Add one or more Custodians. Their total must not exceed the process ceiling."/>}</div>
-          <div className="ol-form-actions"><Button onClick={saveShiftTemplate} disabled={busy || !templateForm.process_id || !templateForm.custodians.length}>Save recurring template</Button><Button tone="secondary" onClick={() => setTemplateForm({ template_id: '', process_id: '', shift_code: 'A', effective_from: workDate, effective_to: '', working_days: [0,1,2,3,4,5,6], custodians: [] })}>Clear form</Button></div>
+          <div className="ol-form-actions"><Button type="submit" disabled={busy || !templateForm.process_id || !templateForm.custodians.length}>Save recurring template</Button><Button tone="secondary" onClick={() => setTemplateForm({ template_id: '', process_id: '', shift_code: 'A', effective_from: workDate, effective_to: '', working_days: [0,1,2,3,4,5,6], custodians: [] })}>Clear form</Button></div>
           <div className="ol-form-note">Current selected weekly schedule defaults to all seven days. A saved template's process quantity is checked by the backend before it can be used.</div>
         </Panel> : null}
 
