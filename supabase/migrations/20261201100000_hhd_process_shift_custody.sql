@@ -239,6 +239,14 @@ begin
   select * into v_process from public.process_master
    where id=p_process_id and site_code=p_site_code and is_active for update;
   if not found then raise exception 'Select an active process'; end if;
+  if exists(
+    select 1 from public.process_shift_templates t
+    where t.site_code=p_site_code and t.process_id=p_process_id
+      and t.shift_code=p_shift_code and t.is_active
+      and (p_template_id is null or t.id<>p_template_id)
+      and t.effective_from<=coalesce(p_effective_to,'infinity'::date)
+      and coalesce(t.effective_to,'infinity'::date)>=p_effective_from
+  ) then raise exception 'An active recurring template already overlaps this process and shift date range'; end if;
   select coalesce(sum((x.value->>'authorized_quantity')::integer),0)::integer into v_total
     from jsonb_array_elements(p_custodians) x(value);
   if v_total<1 or v_total>v_process.approved_hhd_quantity then
@@ -249,7 +257,10 @@ begin
     left join public.onroll_employee_master e
       on e.employee_id=x.value->>'employee_id' and e.site_code=p_site_code and e.employment_status='active'
     left join public.app_users u on u.user_id=e.linked_user_id and u.account_status='active'
-    where e.employee_id is null or u.user_id is null
+    left join public.user_role_assignments ura on ura.user_id=u.user_id
+      and ura.role_code='assigned_employee' and ura.site_code=p_site_code and ura.is_active
+      and ura.valid_from<=now() and (ura.valid_until is null or ura.valid_until>now())
+    where e.employee_id is null or u.user_id is null or ura.id is null
        or coalesce((x.value->>'authorized_quantity')::integer,0)<1
   ) then raise exception 'Every Custodian must be an active on-roll employee with an active application login and positive quantity'; end if;
   if p_template_id is not null then
@@ -319,12 +330,11 @@ returns jsonb language plpgsql security definer
 set search_path=public,auth,pg_temp as $$
 declare
   v_actor uuid:=auth.uid(); t record; v_run_id uuid; v_created integer:=0; v_alloc integer:=0;
-  v_cap integer; v_total integer; v_dow smallint;
+  v_cap integer; v_total integer; v_dow smallint; v_inserted integer;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
-  if not (public.hhd_has_permission('distribution','view',p_site_code)
-       or public.hhd_has_permission('employee_collection','view',p_site_code)) then
-    raise exception 'Forbidden: shift-run generation denied';
+  if not public.hhd_has_permission('distribution','view',p_site_code) then
+    raise exception 'Forbidden: only Allocator, Asset Manager or Admin can generate daily shift runs';
   end if;
   if p_work_date is null then raise exception 'Work date is required'; end if;
   v_dow:=extract(dow from p_work_date)::smallint;
@@ -370,7 +380,8 @@ begin
     where c.template_id=t.template_id
       and not exists(select 1 from public.allocation_entitlements a
         where a.process_shift_run_id=v_run_id and a.employee_id=c.employee_id and a.status='active');
-    get diagnostics v_alloc = row_count;
+    get diagnostics v_inserted = row_count;
+    v_alloc := v_alloc + v_inserted;
     insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
       collected_quantity_at_event,reason,performed_by,metadata)
     select a.id,'shift_template_generated',null,a.authorized_quantity,0,
@@ -986,6 +997,168 @@ begin
 end;
 $$;
 
+
+create or replace function public.hhd_add_process_shift_custodian(
+  p_process_shift_run_id uuid,p_employee_id text,p_authorized_quantity integer,p_reason text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_run public.process_shift_runs%rowtype;
+  v_employee public.onroll_employee_master%rowtype; v_total integer;
+  v_allocation public.allocation_entitlements%rowtype;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_run from public.process_shift_runs
+   where id=p_process_shift_run_id and status='open' for update;
+  if not found then raise exception 'Open process-shift run not found'; end if;
+  if not public.hhd_has_permission('distribution','create',v_run.site_code) then
+    raise exception 'Forbidden: adding a Custodian to a shift requires Allocator permission';
+  end if;
+  if p_authorized_quantity<1 or nullif(trim(p_reason),'') is null then
+    raise exception 'Enter a positive HHD quantity and reason';
+  end if;
+  select * into v_employee from public.onroll_employee_master
+   where upper(employee_id)=upper(trim(p_employee_id))
+     and site_code=v_run.site_code and employment_status='active' for update;
+  if not found or v_employee.linked_user_id is null
+     or not exists(select 1 from public.app_users u where u.user_id=v_employee.linked_user_id and u.account_status='active')
+     or not exists(select 1 from public.user_role_assignments ura
+       where ura.user_id=v_employee.linked_user_id and ura.role_code='assigned_employee'
+         and ura.site_code=v_run.site_code and ura.is_active and ura.valid_from<=now()
+         and (ura.valid_until is null or ura.valid_until>now())) then
+    raise exception 'Selected employee must have an active Custodian account at this site';
+  end if;
+  if exists(select 1 from public.allocation_entitlements a
+    where a.process_shift_run_id=v_run.id and a.employee_id=v_employee.employee_id and a.status='active') then
+    raise exception 'This Custodian already has an active allocation in this process and shift';
+  end if;
+  select coalesce(sum(authorized_quantity),0)::integer into v_total
+    from public.allocation_entitlements
+   where process_shift_run_id=v_run.id and status='active';
+  if v_total+p_authorized_quantity>v_run.process_cap then
+    raise exception 'Adding this Custodian would exceed the process HHD ceiling of % for this shift',v_run.process_cap;
+  end if;
+  insert into public.allocation_entitlements(
+    site_code,employee_id,process,designation_snapshot,authorized_quantity,status,reason,
+    created_by,updated_by,process_shift_run_id,work_date,shift_code
+  ) values(
+    v_run.site_code,v_employee.employee_id,v_run.process_name,v_employee.designation,
+    p_authorized_quantity,'active',trim(p_reason),v_actor,v_actor,v_run.id,v_run.work_date,v_run.shift_code
+  ) returning * into v_allocation;
+  insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+    collected_quantity_at_event,reason,performed_by,metadata)
+  values(v_allocation.id,'custodian_added_to_shift',null,p_authorized_quantity,0,
+    trim(p_reason),v_actor,jsonb_build_object('process_shift_run_id',v_run.id,'work_date',v_run.work_date,
+      'shift_code',v_run.shift_code,'employee_id',v_employee.employee_id));
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason)
+  values(v_actor,'distribution.shift_custodian_added','allocation',v_allocation.id::text,v_run.site_code,
+    jsonb_build_object('employee_id',v_employee.employee_id,'process',v_run.process_name,
+      'shift_code',v_run.shift_code,'work_date',v_run.work_date,'authorized_quantity',p_authorized_quantity),
+    trim(p_reason));
+  return jsonb_build_object('allocation_id',v_allocation.id,'employee_id',v_employee.employee_id,
+    'process',v_run.process_name,'shift_code',v_run.shift_code,'work_date',v_run.work_date,
+    'authorized_quantity',p_authorized_quantity,'process_cap',v_run.process_cap);
+end; $$;
+
+create or replace function public.hhd_reassign_process_shift_custodian(
+  p_allocation_id uuid,p_new_employee_id text,p_authorized_quantity integer,p_reason text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_alloc public.allocation_entitlements%rowtype;
+  v_run public.process_shift_runs%rowtype; v_employee public.onroll_employee_master%rowtype;
+  v_old_employee text; v_old_quantity integer; v_collected integer; v_other integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_alloc from public.allocation_entitlements
+   where id=p_allocation_id and status='active' for update;
+  if not found then raise exception 'Active daily allocation not found'; end if;
+  if not public.hhd_has_permission('distribution','update',v_alloc.site_code) then
+    raise exception 'Forbidden: changing a Custodian requires Allocator permission';
+  end if;
+  if p_authorized_quantity<1 or nullif(trim(p_reason),'') is null then
+    raise exception 'Enter a positive HHD quantity and reason';
+  end if;
+  select * into v_run from public.process_shift_runs where id=v_alloc.process_shift_run_id for update;
+  if not found or v_run.status<>'open' then raise exception 'Daily shift run is not open'; end if;
+  select count(*)::integer into v_collected from public.device_assignments
+   where allocation_id=v_alloc.id and status='active';
+  if v_collected>0 then
+    raise exception 'This Custodian already has % active HHD(s). Complete physical takeover before changing accountability',v_collected;
+  end if;
+  select * into v_employee from public.onroll_employee_master
+   where upper(employee_id)=upper(trim(p_new_employee_id))
+     and site_code=v_alloc.site_code and employment_status='active' for update;
+  if not found or v_employee.linked_user_id is null
+     or not exists(select 1 from public.app_users u where u.user_id=v_employee.linked_user_id and u.account_status='active')
+     or not exists(select 1 from public.user_role_assignments ura
+       where ura.user_id=v_employee.linked_user_id and ura.role_code='assigned_employee'
+         and ura.site_code=v_alloc.site_code and ura.is_active and ura.valid_from<=now()
+         and (ura.valid_until is null or ura.valid_until>now())) then
+    raise exception 'New employee must have an active Custodian account at this site';
+  end if;
+  if exists(select 1 from public.allocation_entitlements a
+    where a.process_shift_run_id=v_run.id and a.employee_id=v_employee.employee_id
+      and a.status='active' and a.id<>v_alloc.id) then
+    raise exception 'This Custodian already has an active allocation in this process and shift';
+  end if;
+  select coalesce(sum(authorized_quantity),0)::integer into v_other
+    from public.allocation_entitlements where process_shift_run_id=v_run.id
+      and status='active' and id<>v_alloc.id;
+  if v_other+p_authorized_quantity>v_run.process_cap then
+    raise exception 'Reassignment would exceed the process HHD ceiling of % for this shift',v_run.process_cap;
+  end if;
+  v_old_employee:=v_alloc.employee_id;
+  v_old_quantity:=v_alloc.authorized_quantity;
+  update public.allocation_entitlements set employee_id=v_employee.employee_id,
+    designation_snapshot=v_employee.designation,authorized_quantity=p_authorized_quantity,
+    reason=trim(p_reason),updated_by=v_actor,updated_at=now(),version=version+1
+   where id=v_alloc.id returning * into v_alloc;
+  insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+    collected_quantity_at_event,reason,performed_by,metadata)
+  values(v_alloc.id,'custodian_reassigned',v_old_quantity,p_authorized_quantity,0,trim(p_reason),v_actor,
+    jsonb_build_object('process_shift_run_id',v_run.id,'work_date',v_run.work_date,
+      'shift_code',v_run.shift_code,'old_employee_id',v_old_employee,'new_employee_id',v_employee.employee_id));
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,
+    before_data,after_data,reason)
+  values(v_actor,'distribution.shift_custodian_reassigned','allocation',v_alloc.id::text,v_alloc.site_code,
+    jsonb_build_object('employee_id',v_old_employee,'authorized_quantity',v_old_quantity),
+    jsonb_build_object('employee_id',v_employee.employee_id,'authorized_quantity',p_authorized_quantity),
+    trim(p_reason));
+  return jsonb_build_object('allocation_id',v_alloc.id,'old_employee_id',v_old_employee,
+    'employee_id',v_alloc.employee_id,'authorized_quantity',v_alloc.authorized_quantity,
+    'process_cap',v_run.process_cap);
+end; $$;
+
+create or replace function public.hhd_cancel_process_shift_custodian(
+  p_allocation_id uuid,p_reason text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare v_actor uuid:=auth.uid(); v_alloc public.allocation_entitlements%rowtype; v_count integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_alloc from public.allocation_entitlements
+   where id=p_allocation_id and status='active' for update;
+  if not found then raise exception 'Active daily allocation not found'; end if;
+  if not public.hhd_has_permission('distribution','update',v_alloc.site_code) then
+    raise exception 'Forbidden: cancelling a Custodian allocation requires Allocator permission';
+  end if;
+  if nullif(trim(p_reason),'') is null then raise exception 'Cancellation reason is required'; end if;
+  select count(*)::integer into v_count from public.device_assignments
+   where allocation_id=v_alloc.id and status='active';
+  if v_count>0 then raise exception 'Cannot remove this Custodian while % HHD(s) remain actively collected',v_count; end if;
+  update public.allocation_entitlements set status='cancelled',reason=trim(p_reason),
+    updated_by=v_actor,updated_at=now(),version=version+1 where id=v_alloc.id;
+  insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+    collected_quantity_at_event,reason,performed_by,metadata)
+  values(v_alloc.id,'custodian_removed_from_shift',v_alloc.authorized_quantity,0,0,trim(p_reason),v_actor,
+    jsonb_build_object('work_date',v_alloc.work_date,'shift_code',v_alloc.shift_code,'process',v_alloc.process));
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,reason)
+  values(v_actor,'distribution.shift_custodian_removed','allocation',v_alloc.id::text,v_alloc.site_code,trim(p_reason));
+  return jsonb_build_object('allocation_id',v_alloc.id,'status','cancelled');
+end; $$;
+
+
 create or replace function public.hhd_complete_hoto_batch(p_batch_id uuid)
 returns jsonb language plpgsql security definer
 set search_path=public,auth,pg_temp as $$
@@ -1005,6 +1178,13 @@ begin
     'Operator completed the HOTO batch');
   return jsonb_build_object('batch_id',p_batch_id,'status','completed','device_count',v_count);
 end; $$;
+
+revoke all on function public.hhd_add_process_shift_custodian(uuid,text,integer,text) from public,anon;
+revoke all on function public.hhd_reassign_process_shift_custodian(uuid,text,integer,text) from public,anon;
+revoke all on function public.hhd_cancel_process_shift_custodian(uuid,text) from public,anon;
+grant execute on function public.hhd_add_process_shift_custodian(uuid,text,integer,text) to authenticated;
+grant execute on function public.hhd_reassign_process_shift_custodian(uuid,text,integer,text) to authenticated;
+grant execute on function public.hhd_cancel_process_shift_custodian(uuid,text) to authenticated;
 
 revoke all on function public.hhd_complete_hoto_batch(uuid) from public,anon;
 grant execute on function public.hhd_complete_hoto_batch(uuid) to authenticated;
