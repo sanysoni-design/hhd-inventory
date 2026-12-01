@@ -440,4 +440,5 @@ export const operationsApi = {
     p_expected_holder_employee_id: row.expected_holder_employee_id,
     p_batch_id: row.batch_id,
   }),
+  completeHotoBatch: (batchId) => rpc('hhd_complete_hoto_batch', { p_batch_id: batchId }),
 };
