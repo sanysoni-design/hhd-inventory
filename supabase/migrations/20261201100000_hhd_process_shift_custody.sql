@@ -131,6 +131,39 @@ revoke all on public.process_master,public.shift_master,public.process_shift_tem
 update public.role_permissions
    set is_allowed=true,data_scope='own',updated_at=now()
  where role_code='assigned_employee' and permission_code='employee_collection.scan_assign';
+-- Asset Manager no longer maps Custodian assignments; only the Custodian's own account can collect.
+update public.role_permissions
+   set is_allowed=false,updated_at=now()
+ where role_code='operations_spoc' and permission_code='distribution.assign_device';
+
+-- Return only on-roll people who actually have the Custodian role at this site.
+create or replace function public.hhd_list_allocatable_employees(p_site_code text)
+returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $
+declare v_scope text; v_employee text; v_rows jsonb;
+begin
+  v_scope:=public.hhd_permission_scope('distribution','view',p_site_code);
+  if v_scope is null then raise exception 'Forbidden: distribution employee lookup permission required'; end if;
+  select employee_id into v_employee from public.app_users
+   where user_id=auth.uid() and account_status='active';
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'employee_id',e.employee_id,'employee_name',e.employee_name,
+    'designation',e.designation,'process',e.process,'site_code',e.site_code
+  ) order by e.employee_name),'[]'::jsonb)
+  into v_rows
+  from public.onroll_employee_master e
+  join public.app_users u on u.user_id=e.linked_user_id and u.account_status='active'
+  where e.site_code=p_site_code and e.employment_status='active'
+    and exists(
+      select 1 from public.user_role_assignments ura
+       where ura.user_id=u.user_id and ura.role_code='assigned_employee'
+         and ura.site_code=p_site_code and ura.is_active and ura.valid_from<=now()
+         and (ura.valid_until is null or ura.valid_until>now())
+    )
+    and (v_scope<>'own' or e.employee_id=v_employee);
+  return v_rows;
+end; $;
+
 
 -- Obsolete Asset Manager virtual mapping is disabled. Asset Manager performs only HOTO.
 revoke all on function public.hhd_scan_assign_device(text,uuid,text) from public,anon,authenticated;
