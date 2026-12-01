@@ -411,7 +411,7 @@ export default function HotoWizard({ site, onComplete }) {
     if (flow === 'handover' && !worker) return fail('GC / TL validation is required before handover.');
     if (flow === 'swap' && !toWorker) return fail('Receiving GC / TL validation is required before swap.');
     if (flow !== 'takeover' && (physical !== 'good' || functional !== 'working')) {
-      fail('A damaged or non-working HHD cannot be issued to a GC / TL. Use Takeover to return it to Operations quarantine, or resolve the device condition first.');
+      fail('A damaged or non-working HHD cannot be issued to a GC / TL. Use Takeover to return it to IT quarantine, or resolve the device condition first.');
       return;
     }
     setBusy(true);
@@ -535,7 +535,7 @@ export default function HotoWizard({ site, onComplete }) {
             <span className="hw-process-icon"><ArrowRight size={22}/></span><strong>Handover</strong><p>Issue an HHD to a GC / TL for the shift.</p><small>START HANDOVER <ArrowRight size={14}/></small>
           </button>
           <button type="button" className="hw-process-card" onClick={() => startFlow('takeover')}>
-            <span className="hw-process-icon"><Package size={22}/></span><strong>Takeover</strong><p>Receive an HHD back from the current GC / TL into Operations inventory.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
+            <span className="hw-process-icon"><Package size={22}/></span><strong>Takeover</strong><p>Receive an HHD back from the current GC / TL into IT custody.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
           </button>
           <button type="button" className="hw-process-card" onClick={() => startFlow('swap')}>
             <span className="hw-process-icon"><RefreshCw size={22}/></span><strong>Mid-shift swap</strong><p>Transfer an HHD from its current holder to another GC / TL.</p><small>START SWAP <ArrowRight size={14}/></small>
@@ -580,9 +580,9 @@ export default function HotoWizard({ site, onComplete }) {
         <div className="hw-eyebrow">STEP 1 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
         <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setScreen('handover-worker'); clearMessages(); }}>Change GC / TL</button>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setScreen('process-select'); clearMessages(); }}>Change process</button>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setProcessName(''); setScreen('shift'); clearMessages(); }}>Change shift</button>
+            <button type="button" className="hw-secondary" onClick={() => finishBatch('handover-worker')}>Change GC / TL</button>
+            <button type="button" className="hw-secondary" onClick={() => finishBatch('process-select')}>Change process</button>
+            <button type="button" className="hw-secondary" onClick={async () => { await finishBatch('shift'); setProcessName(''); }}>Change shift</button>
           </div>
         <p className="hw-subtitle">{flow === 'takeover' ? 'The current GC / TL holder will be identified automatically. Duplicate takeovers are blocked.' : 'Scan the HHD to identify its current GC / TL holder before selecting the recipient.'}</p>
         <div className="hw-card">
