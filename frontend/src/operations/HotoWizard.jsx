@@ -264,7 +264,7 @@ export default function HotoWizard({ site, onComplete }) {
     setBusy(true);
     clearMessages();
     try {
-      const action = target ? 'mid_shift_swap' : flow;
+      const action = target || flow === 'swap' ? 'mid_shift_swap' : flow;
       const result = await operationsApi.validateHotoWorker(employeeId, site, action);
       if (result?.valid && result?.available) {
         const candidate = { ...result.worker, manual_override: false };
@@ -273,9 +273,9 @@ export default function HotoWizard({ site, onComplete }) {
           return;
         }
         await createBatch(candidate, action, false);
-        if (target) {
+        if (target || flow === 'swap') {
           setToWorker(candidate);
-          setScreen('condition');
+          setScreen(flow === 'swap' && !target ? 'device' : 'condition');
         } else {
           setWorker(candidate);
           setScreen(flow === 'handover' ? 'handover-device' : 'device');
@@ -313,10 +313,10 @@ export default function HotoWizard({ site, onComplete }) {
     }
     setBusy(true);
     try {
-      await createBatch(candidate, target ? 'mid_shift_swap' : flow, true);
-      if (target) {
+      await createBatch(candidate, target || flow === 'swap' ? 'mid_shift_swap' : flow, true);
+      if (target || flow === 'swap') {
         setToWorker(candidate);
-        setScreen('condition');
+        setScreen(flow === 'swap' && !target ? 'device' : 'condition');
       } else {
         setWorker(candidate);
         setScreen(flow === 'handover' ? 'handover-device' : 'device');
@@ -379,6 +379,28 @@ export default function HotoWizard({ site, onComplete }) {
       clearMessages();
     } catch (error) {
       fail(error.message || 'Mid-shift swap batch could not be created.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishBatch = async (nextScreen) => {
+    setBusy(true);
+    try {
+      if (batchId) await operationsApi.completeHotoBatch(batchId);
+      setBatchId('');
+      setBatchCount(0);
+      setDevice(null);
+      setCurrentHolder(null);
+      setWorker(null);
+      setToWorker(null);
+      setWorkerScan('');
+      setDeviceScan('');
+      setTargetScan('');
+      clearMessages();
+      setScreen(nextScreen);
+    } catch (error) {
+      fail(error.message || 'The HOTO batch could not be closed.');
     } finally {
       setBusy(false);
     }
@@ -535,25 +557,26 @@ export default function HotoWizard({ site, onComplete }) {
 
       {screen === 'handover-device' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar">{backButton('handover-worker')}<span className="hw-chip">SHIFT {shift} · HANDOVER</span></div>
+        <div className="hw-step-toolbar"><button type="button" className="hw-back" onClick={() => finishBatch('handover-worker')}><ArrowLeft size={16}/>Change GC / TL</button><span className="hw-chip">{processName} · SHIFT {shift} · HANDOVER</span></div>
         <div className="hw-eyebrow">STEP 2 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
         <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setScreen('handover-worker'); clearMessages(); }}>Change GC / TL</button>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setScreen('process-select'); clearMessages(); }}>Change process</button>
-            <button type="button" className="hw-secondary" onClick={() => { setWorker(null); setToWorker(null); setBatchId(''); setProcessName(''); setScreen('shift'); clearMessages(); }}>Change shift</button>
+            <button type="button" className="hw-secondary" onClick={() => finishBatch('handover-worker')}>Change GC / TL</button>
+            <button type="button" className="hw-secondary" onClick={() => finishBatch('process-select')}>Change process</button>
+            <button type="button" className="hw-secondary" onClick={async () => { await finishBatch('shift'); setProcessName(''); }}>Change shift</button>
+            <button type="button" className="hw-secondary" onClick={() => finishBatch('process')}>Finish batch</button>
           </div>
         <p className="hw-subtitle">Recipient verified. Scan the HHD to check its primary custodian, stock status and current holder.</p>
         <div className="hw-card">
           <div className="hw-person-summary"><UserRound size={19}/><div><small>VALIDATED GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type} · {worker?.site_code}{worker?.manual_override ? ' · Manual override' : ' · HR master'}</span></div></div>
-          <HotoScanField id="hoto-handover-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, 'handover')} busy={busy}/>
+          <HotoScanField key={batchCount} id="hoto-handover-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, 'handover')} busy={busy}/>
           {actionButton('Validate HHD', () => resolveDevice(deviceScan, 'handover'), !text(deviceScan))}
         </div>
       </section>}
 
       {screen === 'device' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar">{backButton('process')}<span className="hw-chip">{processName} · SHIFT {shift} · {stepTitle}</span></div>
+        <div className="hw-step-toolbar"><button type="button" className="hw-back" onClick={() => finishBatch('process')}><ArrowLeft size={16}/>Finish current batch</button><span className="hw-chip">{processName} · SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">STEP 1 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
         <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
@@ -563,7 +586,7 @@ export default function HotoWizard({ site, onComplete }) {
           </div>
         <p className="hw-subtitle">{flow === 'takeover' ? 'The current GC / TL holder will be identified automatically. Duplicate takeovers are blocked.' : 'Scan the HHD to identify its current GC / TL holder before selecting the recipient.'}</p>
         <div className="hw-card">
-          <HotoScanField id="hoto-device-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, flow === 'takeover' ? 'takeover' : 'mid_shift_swap')} busy={busy}/>
+          <HotoScanField key={batchCount} id="hoto-device-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, flow === 'takeover' ? 'takeover' : 'mid_shift_swap')} busy={busy}/>
           {actionButton(flow === 'takeover' ? 'Validate HHD for takeover' : 'Find current holder', () => resolveDevice(deviceScan, flow === 'takeover' ? 'takeover' : 'mid_shift_swap'), !text(deviceScan))}
         </div>
       </section>}
@@ -594,11 +617,11 @@ export default function HotoWizard({ site, onComplete }) {
             <div className="hw-current-holder"><small>PREVIOUS HOLDER</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id}</strong><span>{currentHolder?.employee_id}</span></div>
             <div className="hw-person-summary"><UserRound size={19}/><div><small>RECEIVING GC / TL</small><strong>{toWorker?.employee_name} · {toWorker?.employee_id}</strong><span>{toWorker?.worker_type}{toWorker?.manual_override ? ' · Manual override' : ' · HR master validated'}</span></div></div>
           </>}
-          {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: Operations Inventory</span></div>}
+          {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: IT Department</span></div>}
           {deviceSummary}
           <ConditionPicker physical={physical} functional={functional} onPhysical={setPhysical} onFunctional={setFunctional} notes={notes} onNotes={setNotes}/>
-          {flow !== 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-error"><ShieldAlert size={17}/><span>Damaged or non-working HHDs cannot be handed to a GC / TL. Use Takeover to return them to Operations quarantine.</span></div>}
-          {flow === 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>This HHD will be received into Operations quarantine, not available stock.</span></div>}
+          {flow !== 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-error"><ShieldAlert size={17}/><span>Damaged or non-working HHDs cannot be handed to a GC / TL. Use Takeover to return them to IT quarantine.</span></div>}
+          {flow === 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>This HHD will be received into IT quarantine, not available stock.</span></div>}
           <div className="hw-confirm-meta"><span>Shift {shift}</span><span>Transaction date: {localDate()}</span><span>Time: captured automatically on save</span></div>
           {actionButton(`Confirm ${flow === 'swap' ? 'swap' : flow}`, submitTransaction, flow !== 'takeover' && (physical !== 'good' || functional !== 'working'))}
         </div>
@@ -608,7 +631,7 @@ export default function HotoWizard({ site, onComplete }) {
         <div className="hw-success-icon"><CheckCircle2 size={31}/></div>
         <div className="hw-eyebrow">TRANSACTION RECORDED</div>
         <h1>{flow === 'handover' ? 'Handover completed' : flow === 'takeover' ? 'Takeover completed' : 'Mid-shift swap completed'}</h1>
-        <p>{flow === 'handover' ? `HHD mapped to ${worker?.employee_name}.` : flow === 'takeover' ? 'HHD received into Operations inventory.' : `HHD transferred to ${toWorker?.employee_name}.`}</p>
+        <p>{flow === 'handover' ? `HHD mapped to ${worker?.employee_name}.` : flow === 'takeover' ? 'HHD received into IT custody.' : `HHD transferred to ${toWorker?.employee_name}.`}</p>
         <div className="hw-success-card">
           <SummaryRow label="Reference" value={success?.hoto_id || 'Recorded'}/>
           <SummaryRow label="Shift" value={shift}/>
@@ -619,7 +642,7 @@ export default function HotoWizard({ site, onComplete }) {
           <SummaryRow label="Condition" value={`${pretty(physical)} · ${pretty(functional)}`}/>
           <SummaryRow label="Date & time" value={success?.timestamp}/>
           <SummaryRow label="Validation" value={(worker?.manual_override || toWorker?.manual_override) ? 'Manual override recorded' : 'HR master validated'}/>
-          {flow === 'takeover' && <SummaryRow label="Operations stock result" value={physical === 'good' && functional === 'working' ? 'Available' : 'Quarantined'}/>}
+          {flow === 'takeover' && <SummaryRow label="IT stock result" value={physical === 'good' && functional === 'working' ? 'Available' : 'Quarantined'}/>}
         </div>
         <button type="button" className="hw-primary hw-primary-wide" onClick={() => setScreen(flow === 'handover' ? 'handover-device' : 'device')}>Scan next HHD <ArrowRight size={17}/></button>
       </section>}
