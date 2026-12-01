@@ -230,6 +230,9 @@ export const operationsApi = {
     p_from_site_code: fromSite, p_to_site_code: toSite, p_to_department: toDepartment,
     p_scans: scans, p_notes: notes || null,
   }),
+  createItToOperationsSto: (siteCode, scans, notes) => rpc('hhd_sto_create_it_to_operations', {
+    p_site_code: siteCode, p_scans: scans, p_notes: notes || null,
+  }),
   approveSto: (stoId, notes) => rpc('hhd_sto_approve', { p_sto_id: stoId, p_approval_notes: notes || null }),
   rejectSto: (stoId, reason) => rpc('hhd_sto_reject', { p_sto_id: stoId, p_rejection_reason: reason }),
   dispatchSto: (stoId, notes) => rpc('hhd_sto_dispatch', { p_sto_id: stoId, p_notes: notes || null }),
