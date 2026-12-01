@@ -272,7 +272,7 @@ export default function OperationsLiveWorkspace() {
         setEmployees(Array.isArray(emp) ? emp : []);
       } else setEmployees([]);
 
-      const generatedRuns = await safe(() => operationsApi.generateProcessShiftRuns(siteCode, workDate), null);
+      await safe(() => operationsApi.generateProcessShiftRuns(siteCode, workDate), null);
       const processRows = await safe(() => operationsApi.listProcessMaster(siteCode), []);
       setProcessMaster(Array.isArray(processRows) ? processRows : []);
       if (can('distribution', 'view')) {
@@ -741,7 +741,7 @@ export default function OperationsLiveWorkspace() {
     const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
     if (can('distribution', 'view') || can('distribution', 'create') || can('distribution', 'assign_device') || can('employee_collection', 'view')) items.push({ id: 'allocations', label: 'Custodian allocations', icon: ListChecks });
-    if (can('employee_collection', 'view')) items.push({ id: 'my-devices', label: 'My virtual responsibilities', icon: Smartphone });
+    if (can('employee_collection', 'view')) items.push({ id: 'my-devices', label: 'My HHD collection', icon: Smartphone });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
@@ -912,9 +912,9 @@ export default function OperationsLiveWorkspace() {
         </Panel>}
 
         {(can('distribution','view') || can('inventory','view')) && <Panel title="Custodian HHD custody register" subtitle="Each physical HHD is linked to the Custodian who collected it. HOTO records show the temporary GC/TL holder.">
-          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial / IMEI</th><th>Custodian</th><th>Process</th><th>Physical department</th><th>Current holder</th><th>Condition</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial / IMEI</th><th>Custodian</th><th>Process</th><th>Shift</th><th>Work date</th><th>Physical department</th><th>Current holder</th><th>Condition</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
             <td className="ol-mono">{d.device_serial}<small>{d.imei || '—'}</small></td>
-            <td><strong>{d.employee_name}</strong><small>{d.employee_id}</small></td><td>{d.process}</td>
+            <td><strong>{d.employee_name}</strong><small>{d.employee_id}</small></td><td>{d.process}</td><td>{d.shift_code || '—'}</td><td>{d.work_date || '—'}</td>
             <td><Pill tone={d.owner_department === 'operations' ? 'info' : 'warning'}>{human(d.owner_department)} · {human(d.stock_state)}</Pill></td>
             <td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id} · GC/TL</Pill> : d.current_holder_type === 'onroll' ? `${d.current_holder_name || d.current_holder_employee_id} · Custodian` : 'IT / Operations stock'}</td>
             <td>{human(d.physical_condition)} / {human(d.functional_condition)}</td>
@@ -933,8 +933,9 @@ export default function OperationsLiveWorkspace() {
           {selectedCustodianAllocation && <div className="ol-form-note">Selected: {selectedCustodianAllocation.process} · Shift {selectedCustodianAllocation.shift_code} · Authorized {selectedCustodianAllocation.authorized_quantity} · Collected {selectedCustodianAllocation.collected_quantity} · Pending {selectedCustodianAllocation.pending_quantity}. The backend validates the signed-in Employee ID and site.</div>}
         </Panel>
         <Panel title="My collected HHDs" subtitle="These are physical devices collected against your own Custodian account. GC/TL temporary holders remain linked to the same Custodian allocation.">
-          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial</th><th>IMEI</th><th>Device</th><th>Current physical holder</th><th>Condition</th><th>Stock state</th><th>Collected</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial</th><th>IMEI</th><th>Device</th><th>Process</th><th>Shift</th><th>Work date</th><th>Current physical holder</th><th>Condition</th><th>Stock state</th><th>Collected</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
             <td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{d.make} {d.model}</td>
+            <td>{d.process}</td><td>{d.shift_code || '—'}</td><td>{d.work_date || '—'}</td>
             <td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id} · GC/TL</Pill> : d.current_holder_employee_id || profile?.employee_id}</td>
             <td>{human(d.physical_condition)} / {human(d.functional_condition)}</td><td>{human(d.stock_state)}</td><td>{when(d.assigned_at)}</td>
           </tr>)}</tbody></table>{!custodianAssignments.length && <Empty title="No HHDs collected" detail="Scan a device against an active process / shift allocation to begin."/>}</div>
