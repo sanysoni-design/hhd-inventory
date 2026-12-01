@@ -1463,6 +1463,181 @@ revoke all on function public.hhd_complete_hoto_batch(uuid) from public,anon;
 grant execute on function public.hhd_complete_hoto_batch(uuid) to authenticated;
 
 
+create or replace function public.hhd_sto_create_it_to_operations(
+  p_site_code text,p_scans text[],p_notes text default null
+) returns jsonb
+language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_sto_id uuid; v_sto_number text;
+  v_scan text; v_serial text; v_imei text; v_matches integer;
+  v_position public.device_stock_positions%rowtype; v_count integer:=0;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if not public.hhd_has_permission('sto','create',p_site_code)
+     or not public.hhd_has_permission('sto','dispatch',p_site_code) then
+    raise exception 'Forbidden: Asset Manager or Admin STO create and dispatch permission is required';
+  end if;
+  if not exists(select 1 from public.sites where "Site"=p_site_code) then
+    raise exception 'Unknown site';
+  end if;
+  if coalesce(array_length(p_scans,1),0)=0 or array_length(p_scans,1)>100 then
+    raise exception 'Scan between 1 and 100 IT-held devices before release';
+  end if;
+  if exists(select 1 from unnest(p_scans) x group by upper(trim(x)) having count(*)>1) then
+    raise exception 'Duplicate HHD scans are not allowed in one IT release STO';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(lower(trim(p_site_code)),71023));
+  v_sto_number:='STO-'||to_char(now(),'YYYYMMDD')||'-'||
+    upper(substr(replace(gen_random_uuid()::text,'-',''),1,6));
+  insert into public.sto_headers(
+    sto_number,from_site_code,to_site_code,from_department,to_department,status,
+    approval_required,notes,created_by,approved_by,approved_at
+  ) values(
+    v_sto_number,p_site_code,p_site_code,'it','operations','approved',
+    false,nullif(trim(p_notes),''),v_actor,v_actor,now()
+  ) returning id into v_sto_id;
+
+  foreach v_scan in array p_scans loop
+    if nullif(trim(v_scan),'') is null then raise exception 'Blank device scan is not allowed'; end if;
+    v_serial:=null; v_imei:=null;
+    select d."Serial",d.imei_number into v_serial,v_imei
+      from public.devices d where upper(d."Serial")=upper(trim(v_scan)) limit 1;
+    if v_serial is null then
+      select count(*)::integer into v_matches from public.devices d
+       where upper(coalesce(d.imei_number,''))=upper(trim(v_scan));
+      if v_matches=0 then raise exception 'Device Serial / IMEI not found: %',v_scan; end if;
+      if v_matches>1 then raise exception 'IMEI is duplicated. Scan the unique Serial: %',v_scan; end if;
+      select d."Serial",d.imei_number into v_serial,v_imei
+       from public.devices d where upper(d.imei_number)=upper(trim(v_scan)) limit 1;
+    end if;
+    if exists(select 1 from public.sto_lines sl join public.sto_headers sh on sh.id=sl.sto_id
+      where sl.device_serial=v_serial and sh.status in ('pending_approval','approved','dispatched','partially_received')) then
+      raise exception 'Device % is already included in an open STO',v_serial;
+    end if;
+    select * into v_position from public.device_stock_positions p
+     where p.device_serial=v_serial for update;
+    if not found or v_position.site_code<>p_site_code
+       or v_position.owner_department<>'it' or v_position.stock_state<>'available'
+       or v_position.physical_condition<>'good' or v_position.functional_condition<>'working'
+       or v_position.current_holder_employee_id is not null or v_position.current_holder_type is not null then
+      raise exception 'Device % must be Good + Working, unheld and Available in IT stock',v_serial;
+    end if;
+    if exists(select 1 from public.device_assignments da where da.device_serial=v_serial and da.status='active') then
+      raise exception 'Device % still has an active Custodian assignment. Complete HOTO takeover first.',v_serial;
+    end if;
+    insert into public.sto_lines(sto_id,device_serial,imei_number,status)
+    values(v_sto_id,v_serial,v_imei,'approved');
+    v_count:=v_count+1;
+  end loop;
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason)
+  values(v_actor,'sto.it_to_operations_created','sto',v_sto_id::text,p_site_code,
+    jsonb_build_object('sto_number',v_sto_number,'from_department','it','to_department','operations',
+      'device_count',v_count,'same_site_release',true),
+    coalesce(nullif(trim(p_notes),''),'IT stock released back to Operations for a future shift'));
+  return jsonb_build_object('sto_id',v_sto_id,'sto_number',v_sto_number,'status','approved',
+    'approval_required',false,'from_site_code',p_site_code,'to_site_code',p_site_code,
+    'from_department','it','to_department','operations','device_count',v_count);
+end; $$;
+
+create or replace function public.hhd_sto_dispatch(
+  p_sto_id uuid,p_notes text default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public,auth,pg_temp
+as $$
+declare
+  v_actor uuid:=auth.uid();
+  v_header public.sto_headers%rowtype;
+  v_line public.sto_lines%rowtype;
+  v_pos public.device_stock_positions%rowtype;
+  v_assignment public.device_assignments%rowtype;
+  v_assignment_count integer;
+  v_count integer:=0;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_header from public.sto_headers where id=p_sto_id for update;
+  if not found then raise exception 'STO not found'; end if;
+  if not public.hhd_has_permission('sto','dispatch',v_header.from_site_code) then
+    raise exception 'Forbidden: only Asset Manager or Admin can physically dispatch an STO';
+  end if;
+  if v_header.status<>'approved' then
+    raise exception 'STO must be approved before dispatch. Current status: %',v_header.status;
+  end if;
+
+  for v_line in select * from public.sto_lines where sto_id=p_sto_id for update loop
+    select * into v_pos from public.device_stock_positions
+     where device_serial=v_line.device_serial for update;
+    if not found or v_pos.site_code<>v_header.from_site_code
+       or v_pos.owner_department<>v_header.from_department or v_pos.stock_state<>'available'
+       or v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working'
+       or v_pos.current_holder_employee_id is not null or v_pos.current_holder_type is not null then
+      raise exception 'Device % is no longer available in the STO source department. Dispatch cancelled.',v_line.device_serial;
+    end if;
+    select count(*)::integer into v_assignment_count from public.device_assignments
+     where device_serial=v_line.device_serial and status='active';
+    if v_assignment_count>1 then raise exception 'Device % has multiple active virtual custodian links. Reconcile before dispatch.',v_line.device_serial; end if;
+    if v_assignment_count=1 then
+      select * into v_assignment from public.device_assignments
+       where device_serial=v_line.device_serial and status='active'
+       order by assigned_at desc limit 1 for update;
+      update public.device_assignments
+         set status='returned',returned_by=v_actor,returned_at=now(),
+             return_physical_condition=v_pos.physical_condition,
+             return_functional_condition=v_pos.functional_condition,
+             return_notes=coalesce(nullif(trim(p_notes),''),'Virtual responsibility ended by approved STO '||v_header.sto_number)
+       where id=v_assignment.id;
+    end if;
+
+    update public.device_stock_positions
+       set owner_department='in_transit',stock_state='in_transit',
+           current_holder_employee_id=null,current_holder_type=null,
+           location_code=v_header.to_site_code,
+           last_reference_type='sto',last_reference_id=p_sto_id::text,
+           updated_by=v_actor,updated_at=now()
+     where device_serial=v_line.device_serial;
+    insert into public.device_movement_ledger(
+      device_serial,imei_number,event_type,from_department,to_department,
+      from_holder_type,from_holder_id,to_holder_type,to_holder_id,site_code,
+      reference_type,reference_id,physical_condition,functional_condition,
+      notes,performed_by,metadata
+    ) values(
+      v_line.device_serial,v_line.imei_number,'sto_dispatched',v_header.from_department,'in_transit',
+      case when v_assignment.id is not null then 'virtual_custodian' else 'operations_inventory' end,
+      case when v_assignment.id is not null then v_assignment.employee_id else v_header.from_site_code end,
+      'in_transit',v_header.sto_number,v_header.from_site_code,'sto',p_sto_id::text,
+      v_pos.physical_condition,v_pos.functional_condition,
+      coalesce(nullif(trim(p_notes),''),v_header.notes),v_actor,
+      jsonb_build_object('sto_number',v_header.sto_number,'destination_site',v_header.to_site_code,
+        'destination_department',v_header.to_department,'custodian_assignment_closed',v_assignment.id)
+    );
+    update public.sto_lines set status='dispatched' where id=v_line.id;
+    v_count:=v_count+1;
+    v_assignment.id:=null;
+    v_assignment.employee_id:=null;
+  end loop;
+
+  update public.sto_headers
+     set status='dispatched',dispatched_by=v_actor,dispatched_at=now(),updated_at=now()
+   where id=p_sto_id;
+  insert into public.admin_audit_events(
+    actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason
+  ) values(
+    v_actor,'sto.dispatched','sto',p_sto_id::text,v_header.from_site_code,
+    jsonb_build_object('sto_number',v_header.sto_number,'device_count',v_count,
+      'to_site',v_header.to_site_code,'to_department',v_header.to_department,
+      'approved_by',v_header.approved_by,'approved_role',v_header.approval_role_code),
+    coalesce(nullif(trim(p_notes),''),'Approved STO physically dispatched by Asset Manager')
+  );
+  return jsonb_build_object('sto_id',p_sto_id,'sto_number',v_header.sto_number,
+    'status','dispatched','device_count',v_count);
+end;
+$$;
+
+revoke all on function public.hhd_sto_create_it_to_operations(text,text[],text) from public,anon;
+grant execute on function public.hhd_sto_create_it_to_operations(text,text[],text) to authenticated;
+
 revoke all on function public.hhd_list_process_master(text) from public,anon;
 revoke all on function public.hhd_upsert_process_master(text,text,integer,boolean,uuid) from public,anon;
 revoke all on function public.hhd_save_process_shift_template(text,uuid,text,date,date,smallint[],jsonb,uuid) from public,anon;
