@@ -186,11 +186,12 @@ begin
       select 1 from public.process_shift_templates t
       join public.process_shift_template_custodians c on c.template_id=t.id
       where t.process_id=v_process.id and t.is_active
+        and (t.effective_to is null or t.effective_to>=current_date)
       group by t.id having sum(c.authorized_quantity)>p_approved_hhd_quantity
     ) or exists(
       select 1 from public.process_shift_runs r
       join public.allocation_entitlements a on a.process_shift_run_id=r.id and a.status='active'
-      where r.process_id=v_process.id
+      where r.process_id=v_process.id and r.status='open' and r.work_date>=current_date
       group by r.id having sum(a.authorized_quantity)>p_approved_hhd_quantity
     ) then
       raise exception 'Process HHD ceiling cannot be lower than any active shift allocation';
@@ -199,6 +200,8 @@ begin
       approved_hhd_quantity=p_approved_hhd_quantity,is_active=coalesce(p_is_active,true),
       updated_by=v_actor,updated_at=now()
     where id=v_process.id returning * into v_process;
+    update public.process_shift_runs set process_cap=p_approved_hhd_quantity
+      where process_id=v_process.id and status='open' and work_date>=current_date;
   else
     if not public.hhd_has_permission('distribution','create',p_site_code) then
       raise exception 'Forbidden: process creation permission required';
@@ -1202,6 +1205,8 @@ revoke all on function public.hhd_list_hoto_processes(text,date,text) from publi
 revoke all on function public.hhd_create_hoto_batch(text,text,text,date,text,text,boolean,text,text,text) from public,anon;
 revoke all on function public.hhd_hoto_validate_worker(text,text,text) from public,anon;
 revoke all on function public.hhd_hoto_resolve_device(text,text,text) from public,anon;
+revoke all on function public.hhd_hoto_record_transfer(text,text,text,text,date,text,text,text,text,boolean,text,text,text) from public,anon,authenticated;
+revoke all on function public.hhd_hoto_takeover_to_it(text,text,text,date,text,text,text) from public,anon,authenticated;
 revoke all on function public.hhd_hoto_record_transfer_batch(text,text,text,text,date,text,text,text,text,boolean,text,text,text,uuid) from public,anon;
 revoke all on function public.hhd_hoto_takeover_to_operations(text,text,text,date,text,text,text) from public,anon,authenticated;
 
