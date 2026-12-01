@@ -1225,12 +1225,15 @@ begin
      site_code,device_serial,primary_assignment_id,batch_id,process_shift_run_id,process_name,custodian_employee_id,
      shift_date,shift_code,transaction_type,from_holder_type,from_holder_employee_id,to_holder_type,to_holder_employee_id,
      offroll_worker_type,physical_condition,functional_condition,notes,performed_by,
-     from_holder_name,to_holder_name,worker_validation_source
+     from_holder_name,to_holder_name,worker_validation_source,manual_override_reason,manual_override_by,manual_override_at
    ) values(
      p_site_code,v_serial,v_assignment.id,p_batch_id,v_alloc.process_shift_run_id,v_alloc.process,v_assignment.employee_id,
      coalesce(p_shift_date,current_date),p_shift_code,'takeover',
      'offroll',v_from_id,'it',null,v_worker_type,p_physical_condition,p_functional_condition,
-     nullif(trim(p_notes),''),v_actor,v_from_name,'IT Department','system'
+     nullif(trim(p_notes),''),v_actor,v_from_name,'IT Department',v_batch.worker_validation_source,
+     v_batch.manual_override_reason,
+     case when v_batch.worker_validation_source='manual_override' then v_batch.performed_by end,
+     case when v_batch.worker_validation_source='manual_override' then v_batch.created_at end
    ) returning id into v_hoto_id;
   update public.device_stock_positions
      set last_reference_id=v_hoto_id::text where device_serial=v_serial;
