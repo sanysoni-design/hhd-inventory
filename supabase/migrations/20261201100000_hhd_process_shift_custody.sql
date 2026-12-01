@@ -135,6 +135,60 @@ update public.role_permissions
 -- Obsolete Asset Manager virtual mapping is disabled. Asset Manager performs only HOTO.
 revoke all on function public.hhd_scan_assign_device(text,uuid,text) from public,anon,authenticated;
 
+create or replace function public.hhd_list_custodian_device_assignments(p_site_code text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path=public,auth,pg_temp
+as $$
+declare
+  v_scope text;
+  v_employee_id text;
+  v_rows jsonb;
+begin
+  v_scope:=coalesce(
+    public.hhd_permission_scope('distribution','view',p_site_code),
+    public.hhd_permission_scope('employee_collection','view',p_site_code)
+  );
+  if v_scope is null then raise exception 'Forbidden: Custodian assignment list access denied'; end if;
+  select employee_id into v_employee_id from public.app_users
+   where user_id=auth.uid() and account_status='active';
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.assigned_at desc),'[]'::jsonb)
+    into v_rows
+    from (
+      select da.id as assignment_id,da.device_serial,d.imei_number,d."Make" as make,d."Model" as model,
+             da.employee_id,e.employee_name,e.designation,ae.process,ae.shift_code,ae.work_date,
+             ae.process_shift_run_id,ae.authorized_quantity,
+             da.assigned_at,da.assigned_by,da.status as assignment_status,
+             p.owner_department,p.stock_state,p.physical_condition,p.functional_condition,
+             p.current_holder_type,p.current_holder_employee_id,
+             case when p.current_holder_type='offroll' then coalesce(w.employee_name,ht.to_holder_name,p.current_holder_employee_id)
+                  when p.current_holder_type='it' then 'IT Department'
+                  when p.current_holder_type='onroll' then coalesce(holder.employee_name,p.current_holder_employee_id)
+                  when p.owner_department='operations' and p.current_holder_employee_id is null then 'Operations Inventory'
+                  else p.current_holder_employee_id end as current_holder_name
+        from public.device_assignments da
+        join public.devices d on d."Serial"=da.device_serial
+        join public.device_stock_positions p on p.device_serial=da.device_serial
+        join public.onroll_employee_master e on e.employee_id=da.employee_id
+        join public.allocation_entitlements ae on ae.id=da.allocation_id
+        left join public.onroll_employee_master holder on holder.employee_id=p.current_holder_employee_id
+        left join public.offroll_worker_master w
+          on upper(w.employee_id)=upper(p.current_holder_employee_id) and w.site_code=p.site_code
+        left join lateral (
+          select h.to_holder_name from public.hoto_transactions h
+           where h.device_serial=da.device_serial and h.to_holder_type='offroll'
+             and upper(h.to_holder_employee_id)=upper(p.current_holder_employee_id)
+           order by h.performed_at desc limit 1
+        ) ht on true
+       where da.site_code=p_site_code and da.status='active'
+         and (v_scope<>'own' or da.employee_id=v_employee_id)
+    ) x;
+  return v_rows;
+end;
+$$;
+
 create or replace function public.hhd_list_process_master(p_site_code text)
 returns jsonb language plpgsql stable security definer
 set search_path=public,auth,pg_temp as $$
@@ -826,11 +880,17 @@ begin
   insert into public.device_movement_ledger(
     device_serial,event_type,from_department,to_department,from_holder_type,from_holder_id,
     to_holder_type,to_holder_id,site_code,reference_type,reference_id,
-    physical_condition,functional_condition,notes,performed_by
+    physical_condition,functional_condition,notes,performed_by,metadata
   ) values(
     v_serial,'hoto_'||p_transaction_type,'operations','operations',
     v_from_type,v_from_id,'offroll',v_worker_id,p_site_code,'hoto',v_hoto_id::text,
-    p_physical_condition,p_functional_condition,p_notes,v_actor
+    p_physical_condition,p_functional_condition,p_notes,v_actor,
+    jsonb_build_object('hoto_id',v_hoto_id,'batch_id',p_batch_id,
+      'process_shift_run_id',v_alloc.process_shift_run_id,'process',v_alloc.process,
+      'shift_code',p_shift_code,'work_date',coalesce(p_shift_date,current_date),
+      'allocation_id',v_assignment.allocation_id,'custodian_employee_id',v_assignment.employee_id,
+      'gc_tl_employee_id',v_worker_id,'gc_tl_name',v_worker_name,'gc_tl_type',v_worker_type,
+      'worker_validation_source',v_validation_source)
   );
 
   insert into public.admin_audit_events(
