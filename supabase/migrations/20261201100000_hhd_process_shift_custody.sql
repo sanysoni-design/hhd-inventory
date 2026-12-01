@@ -973,18 +973,6 @@ begin
     raise exception 'HHD is not collected against the selected date and shift';
   end if;
   if p_batch_id is null then raise exception 'Create a HOTO batch before scanning HHDs'; end if;
-  select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
-  if not found or v_batch.performed_by<>v_actor or v_batch.status<>'open'
-     or v_batch.worker_id<>v_worker_id
-     or v_batch.worker_type is distinct from v_worker_type
-     or (p_manual_override is distinct from (v_batch.worker_validation_source='manual_override'))
-     or (p_manual_override and v_batch.manual_override_reason is distinct from trim(p_override_reason))
-     or v_batch.shift_code<>p_shift_code
-     or v_batch.shift_date<>coalesce(p_shift_date,current_date)
-     or lower(v_batch.process_name)<>lower(v_alloc.process)
-     or v_batch.batch_type<>p_transaction_type then
-    raise exception 'HOTO batch does not match this worker, process, shift or allocation';
-  end if;
   select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
   if not found or v_pos.site_code<>p_site_code then raise exception 'Device is not registered at the selected site'; end if;
   if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
@@ -1031,6 +1019,19 @@ begin
     v_worker_type:=v_worker.worker_type;
   end if;
 
+  select * into v_batch from public.hoto_batches
+   where id=p_batch_id and site_code=p_site_code for update;
+  if not found or v_batch.performed_by<>v_actor or v_batch.status<>'open'
+     or v_batch.worker_id<>v_worker_id
+     or v_batch.worker_type is distinct from v_worker_type
+     or (p_manual_override is distinct from (v_batch.worker_validation_source='manual_override'))
+     or (p_manual_override and v_batch.manual_override_reason is distinct from trim(p_override_reason))
+     or v_batch.shift_code<>p_shift_code
+     or v_batch.shift_date<>coalesce(p_shift_date,current_date)
+     or lower(v_batch.process_name)<>lower(v_alloc.process)
+     or v_batch.batch_type<>p_transaction_type then
+    raise exception 'HOTO batch does not match this worker, process, shift or allocation';
+  end if;
 
   v_from_type:=coalesce(v_pos.current_holder_type,
     case when v_pos.owner_department='operations' then 'operations' else null end);
