@@ -975,7 +975,11 @@ begin
   if p_batch_id is null then raise exception 'Create a HOTO batch before scanning HHDs'; end if;
   select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
   if not found or v_batch.performed_by<>v_actor or v_batch.status<>'open'
-     or v_batch.worker_id<>v_worker_id or v_batch.shift_code<>p_shift_code
+     or v_batch.worker_id<>v_worker_id
+     or v_batch.worker_type is distinct from v_worker_type
+     or (p_manual_override is distinct from (v_batch.worker_validation_source='manual_override'))
+     or (p_manual_override and v_batch.manual_override_reason is distinct from trim(p_override_reason))
+     or v_batch.shift_code<>p_shift_code
      or v_batch.shift_date<>coalesce(p_shift_date,current_date)
      or lower(v_batch.process_name)<>lower(v_alloc.process)
      or v_batch.batch_type<>p_transaction_type then
@@ -1180,7 +1184,8 @@ begin
   end if;
   if p_batch_id is null then raise exception 'Create a takeover batch before scanning HHDs'; end if;
   select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
-  if not found or v_batch.batch_type<>'takeover'
+  if not found or v_batch.performed_by<>v_actor or v_batch.status<>'open'
+      or v_batch.batch_type<>'takeover'
      or v_batch.worker_id<>upper(trim(p_expected_holder_employee_id))
      or v_batch.shift_code<>p_shift_code
      or v_batch.shift_date<>coalesce(p_shift_date,current_date) then
