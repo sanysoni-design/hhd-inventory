@@ -1,0 +1,1146 @@
+-- HHD Tracking: process/shift templates, Custodian self-collection and multi-device HOTO
+begin;
+
+create table if not exists public.process_master (
+  id uuid primary key default gen_random_uuid(),
+  site_code text not null,
+  process_name text not null,
+  approved_hhd_quantity integer not null check (approved_hhd_quantity >= 1),
+  is_active boolean not null default true,
+  created_by uuid references auth.users(id) on delete set null,
+  updated_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists process_master_site_name_uq
+  on public.process_master(site_code, lower(trim(process_name)));
+
+create table if not exists public.shift_master (
+  id uuid primary key default gen_random_uuid(),
+  site_code text not null,
+  shift_code text not null check (shift_code in ('A','B','C')),
+  shift_name text not null,
+  start_time time,
+  end_time time,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(site_code,shift_code)
+);
+insert into public.shift_master(site_code,shift_code,shift_name)
+select s."Site",v.shift_code,'Shift '||v.shift_code
+from public.sites s
+cross join (values('A'),('B'),('C')) v(shift_code)
+on conflict(site_code,shift_code) do nothing;
+
+create table if not exists public.process_shift_templates (
+  id uuid primary key default gen_random_uuid(),
+  site_code text not null,
+  process_id uuid not null references public.process_master(id) on delete restrict,
+  shift_code text not null check (shift_code in ('A','B','C')),
+  effective_from date not null default current_date,
+  effective_to date,
+  working_days smallint[] not null default array[0,1,2,3,4,5,6]::smallint[],
+  is_active boolean not null default true,
+  created_by uuid references auth.users(id) on delete set null,
+  updated_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (effective_to is null or effective_to >= effective_from)
+);
+create unique index if not exists process_shift_template_effective_uq
+  on public.process_shift_templates(site_code,process_id,shift_code,effective_from);
+
+create table if not exists public.process_shift_template_custodians (
+  id uuid primary key default gen_random_uuid(),
+  template_id uuid not null references public.process_shift_templates(id) on delete cascade,
+  employee_id text not null,
+  authorized_quantity integer not null check (authorized_quantity >= 1),
+  created_at timestamptz not null default now(),
+  unique(template_id,employee_id)
+);
+
+create table if not exists public.process_shift_runs (
+  id uuid primary key default gen_random_uuid(),
+  template_id uuid not null references public.process_shift_templates(id) on delete restrict,
+  site_code text not null,
+  process_id uuid not null references public.process_master(id) on delete restrict,
+  process_name text not null,
+  shift_code text not null check (shift_code in ('A','B','C')),
+  work_date date not null,
+  process_cap integer not null check (process_cap >= 1),
+  status text not null default 'open' check (status in ('open','closed','cancelled')),
+  generated_by uuid references auth.users(id) on delete set null,
+  generated_at timestamptz not null default now(),
+  unique(template_id,work_date)
+);
+create index if not exists process_shift_runs_site_date_idx
+  on public.process_shift_runs(site_code,work_date,shift_code,process_name);
+
+alter table public.allocation_entitlements
+  add column if not exists process_shift_run_id uuid references public.process_shift_runs(id) on delete restrict,
+  add column if not exists work_date date,
+  add column if not exists shift_code text;
+alter table public.allocation_entitlements
+  drop constraint if exists allocation_entitlements_shift_code_check;
+alter table public.allocation_entitlements
+  add constraint allocation_entitlements_shift_code_check
+  check (shift_code is null or shift_code in ('A','B','C'));
+drop index if exists public.allocation_one_active_employee_process_uq;
+create unique index if not exists allocation_one_active_employee_process_shift_uq
+  on public.allocation_entitlements(
+    site_code,employee_id,lower(process),coalesce(shift_code,''),coalesce(work_date,date '1900-01-01')
+  ) where status='active';
+
+create table if not exists public.hoto_batches (
+  id uuid primary key default gen_random_uuid(),
+  site_code text not null,
+  process_name text not null,
+  shift_code text not null check (shift_code in ('A','B','C')),
+  shift_date date not null,
+  batch_type text not null check (batch_type in ('handover','takeover','mid_shift_swap')),
+  worker_id text not null,
+  worker_name text not null,
+  worker_type text not null check (worker_type in ('GC','TL')),
+  status text not null default 'open' check (status in ('open','completed','cancelled')),
+  performed_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+create index if not exists hoto_batches_site_date_idx on public.hoto_batches(site_code,shift_date,shift_code,created_at desc);
+
+alter table public.hoto_transactions
+  add column if not exists batch_id uuid references public.hoto_batches(id) on delete set null,
+  add column if not exists process_shift_run_id uuid references public.process_shift_runs(id) on delete set null,
+  add column if not exists process_name text,
+  add column if not exists custodian_employee_id text;
+
+alter table public.process_master enable row level security;
+alter table public.shift_master enable row level security;
+alter table public.process_shift_templates enable row level security;
+alter table public.process_shift_template_custodians enable row level security;
+alter table public.process_shift_runs enable row level security;
+alter table public.hoto_batches enable row level security;
+revoke all on public.process_master,public.shift_master,public.process_shift_templates,
+  public.process_shift_template_custodians,public.process_shift_runs,public.hoto_batches
+  from public,anon,authenticated;
+
+-- A Custodian is allowed to physically collect HHDs only against their own authenticated Employee ID.
+update public.role_permissions
+   set is_allowed=true,data_scope='own',updated_at=now()
+ where role_code='assigned_employee' and permission_code='employee_collection.scan_assign';
+
+-- Obsolete Asset Manager virtual mapping is disabled. Asset Manager performs only HOTO.
+revoke all on function public.hhd_scan_assign_device(text,uuid,text) from public,anon,authenticated;
+
+create or replace function public.hhd_list_process_master(p_site_code text)
+returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare v_rows jsonb;
+begin
+  if not (public.hhd_has_permission('distribution','view',p_site_code)
+       or public.hhd_has_permission('employee_collection','view',p_site_code)) then
+    raise exception 'Forbidden: process list access denied';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id',p.id,'site_code',p.site_code,'process_name',p.process_name,
+    'approved_hhd_quantity',p.approved_hhd_quantity,'is_active',p.is_active,
+    'updated_at',p.updated_at
+  ) order by p.process_name),'[]'::jsonb)
+  into v_rows from public.process_master p
+  where p.site_code=p_site_code and p.is_active;
+  return v_rows;
+end; $$;
+
+create or replace function public.hhd_upsert_process_master(
+  p_site_code text,p_process_name text,p_approved_hhd_quantity integer,p_is_active boolean default true,
+  p_process_id uuid default null
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare v_actor uuid:=auth.uid(); v_process public.process_master%rowtype; v_old integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if p_site_code is null or trim(p_process_name)='' or p_approved_hhd_quantity<1 then
+    raise exception 'Site, process name and a positive HHD quantity are required';
+  end if;
+  if not (public.hhd_has_permission('distribution','create',p_site_code)
+       or public.hhd_has_permission('distribution','update',p_site_code)) then
+    raise exception 'Forbidden: Allocator process management access denied';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(lower(p_site_code),71024));
+  if p_process_id is not null then
+    select * into v_process from public.process_master
+     where id=p_process_id and site_code=p_site_code for update;
+  else
+    select * into v_process from public.process_master
+     where site_code=p_site_code and lower(trim(process_name))=lower(trim(p_process_name)) for update;
+  end if;
+  if found then
+    if not public.hhd_has_permission('distribution','update',p_site_code) then
+      raise exception 'Forbidden: process update permission required';
+    end if;
+    v_old:=v_process.approved_hhd_quantity;
+    if exists(
+      select 1 from public.process_shift_templates t
+      join public.process_shift_template_custodians c on c.template_id=t.id
+      where t.process_id=v_process.id and t.is_active
+      group by t.id having sum(c.authorized_quantity)>p_approved_hhd_quantity
+    ) or exists(
+      select 1 from public.process_shift_runs r
+      join public.allocation_entitlements a on a.process_shift_run_id=r.id and a.status='active'
+      where r.process_id=v_process.id
+      group by r.id having sum(a.authorized_quantity)>p_approved_hhd_quantity
+    ) then
+      raise exception 'Process HHD ceiling cannot be lower than any active shift allocation';
+    end if;
+    update public.process_master set process_name=trim(p_process_name),
+      approved_hhd_quantity=p_approved_hhd_quantity,is_active=coalesce(p_is_active,true),
+      updated_by=v_actor,updated_at=now()
+    where id=v_process.id returning * into v_process;
+  else
+    if not public.hhd_has_permission('distribution','create',p_site_code) then
+      raise exception 'Forbidden: process creation permission required';
+    end if;
+    insert into public.process_master(site_code,process_name,approved_hhd_quantity,is_active,created_by,updated_by)
+    values(p_site_code,trim(p_process_name),p_approved_hhd_quantity,coalesce(p_is_active,true),v_actor,v_actor)
+    returning * into v_process;
+    v_old:=null;
+  end if;
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,
+    before_data,after_data,reason)
+  values(v_actor,'distribution.process_master_upsert','process_master',v_process.id::text,p_site_code,
+    case when v_old is null then null else jsonb_build_object('approved_hhd_quantity',v_old) end,
+    jsonb_build_object('process_name',v_process.process_name,'approved_hhd_quantity',v_process.approved_hhd_quantity,
+      'is_active',v_process.is_active),'Allocator process configuration');
+  return to_jsonb(v_process);
+end; $$;
+
+create or replace function public.hhd_save_process_shift_template(
+  p_site_code text,p_process_id uuid,p_shift_code text,p_effective_from date,
+  p_effective_to date,p_working_days smallint[],p_custodians jsonb,p_template_id uuid default null
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_template public.process_shift_templates%rowtype;
+  v_process public.process_master%rowtype; v_total integer; v_row record; v_rows jsonb;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if not public.hhd_has_permission('distribution','create',p_site_code)
+     and not public.hhd_has_permission('distribution','update',p_site_code) then
+    raise exception 'Forbidden: Allocator template access denied';
+  end if;
+  if p_shift_code not in ('A','B','C') or p_effective_from is null
+     or (p_effective_to is not null and p_effective_to<p_effective_from)
+     or jsonb_typeof(p_custodians)<>'array' or jsonb_array_length(p_custodians)=0 then
+    raise exception 'Select a shift, effective date and at least one Custodian allocation';
+  end if;
+  select * into v_process from public.process_master
+   where id=p_process_id and site_code=p_site_code and is_active for update;
+  if not found then raise exception 'Select an active process'; end if;
+  select coalesce(sum((x.value->>'authorized_quantity')::integer),0)::integer into v_total
+    from jsonb_array_elements(p_custodians) x(value);
+  if v_total<1 or v_total>v_process.approved_hhd_quantity then
+    raise exception 'Total Custodian quantity for this shift must not exceed the process ceiling of %',v_process.approved_hhd_quantity;
+  end if;
+  if exists(
+    select 1 from jsonb_array_elements(p_custodians) x(value)
+    left join public.onroll_employee_master e
+      on e.employee_id=x.value->>'employee_id' and e.site_code=p_site_code and e.employment_status='active'
+    left join public.app_users u on u.user_id=e.linked_user_id and u.account_status='active'
+    where e.employee_id is null or u.user_id is null
+       or coalesce((x.value->>'authorized_quantity')::integer,0)<1
+  ) then raise exception 'Every Custodian must be an active on-roll employee with an active application login and positive quantity'; end if;
+  if p_template_id is not null then
+    select * into v_template from public.process_shift_templates
+     where id=p_template_id and site_code=p_site_code for update;
+    if not found then raise exception 'Shift template not found'; end if;
+    update public.process_shift_templates set process_id=p_process_id,shift_code=p_shift_code,
+      effective_from=p_effective_from,effective_to=p_effective_to,
+      working_days=coalesce(p_working_days,array[0,1,2,3,4,5,6]::smallint[]),
+      is_active=true,updated_by=v_actor,updated_at=now()
+    where id=p_template_id returning * into v_template;
+  else
+    insert into public.process_shift_templates(site_code,process_id,shift_code,effective_from,
+      effective_to,working_days,is_active,created_by,updated_by)
+    values(p_site_code,p_process_id,p_shift_code,p_effective_from,p_effective_to,
+      coalesce(p_working_days,array[0,1,2,3,4,5,6]::smallint[]),true,v_actor,v_actor)
+    on conflict(site_code,process_id,shift_code,effective_from)
+    do update set effective_to=excluded.effective_to,working_days=excluded.working_days,
+      is_active=true,updated_by=v_actor,updated_at=now()
+    returning * into v_template;
+  end if;
+  delete from public.process_shift_template_custodians where template_id=v_template.id;
+  insert into public.process_shift_template_custodians(template_id,employee_id,authorized_quantity)
+  select v_template.id,x.value->>'employee_id',(x.value->>'authorized_quantity')::integer
+    from jsonb_array_elements(p_custodians) x(value);
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason)
+  values(v_actor,'distribution.process_shift_template_saved','process_shift_template',v_template.id::text,p_site_code,
+    jsonb_build_object('process',v_process.process_name,'shift',p_shift_code,'effective_from',p_effective_from,
+      'effective_to',p_effective_to,'total_quantity',v_total,'custodians',p_custodians),
+    'Recurring process-shift template updated; existing generated runs remain unchanged');
+  select coalesce(jsonb_agg(jsonb_build_object('employee_id',c.employee_id,'employee_name',e.employee_name,
+    'authorized_quantity',c.authorized_quantity) order by e.employee_name),'[]'::jsonb)
+  into v_rows from public.process_shift_template_custodians c
+  join public.onroll_employee_master e on e.employee_id=c.employee_id
+  where c.template_id=v_template.id;
+  return jsonb_build_object('template_id',v_template.id,'process_id',v_process.id,
+    'process_name',v_process.process_name,'shift_code',v_template.shift_code,
+    'effective_from',v_template.effective_from,'effective_to',v_template.effective_to,
+    'working_days',v_template.working_days,'total_quantity',v_total,'custodians',v_rows);
+end; $$;
+
+create or replace function public.hhd_list_process_shift_templates(p_site_code text)
+returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare v_rows jsonb;
+begin
+  if not public.hhd_has_permission('distribution','view',p_site_code) then
+    raise exception 'Forbidden: shift template access denied';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id',t.id,'process_id',p.id,'process_name',p.process_name,'approved_hhd_quantity',p.approved_hhd_quantity,
+    'shift_code',t.shift_code,'effective_from',t.effective_from,'effective_to',t.effective_to,
+    'working_days',t.working_days,'is_active',t.is_active,
+    'custodians',coalesce((select jsonb_agg(jsonb_build_object(
+      'employee_id',c.employee_id,'employee_name',e.employee_name,'authorized_quantity',c.authorized_quantity
+    ) order by e.employee_name) from public.process_shift_template_custodians c
+      join public.onroll_employee_master e on e.employee_id=c.employee_id where c.template_id=t.id),'[]'::jsonb)
+  ) order by p.process_name,t.shift_code),'[]'::jsonb)
+  into v_rows
+  from public.process_shift_templates t join public.process_master p on p.id=t.process_id
+  where t.site_code=p_site_code and t.is_active;
+  return v_rows;
+end; $$;
+
+create or replace function public.hhd_generate_process_shift_runs(p_site_code text,p_work_date date)
+returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); t record; v_run_id uuid; v_created integer:=0; v_alloc integer:=0;
+  v_cap integer; v_total integer; v_dow smallint;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if not (public.hhd_has_permission('distribution','view',p_site_code)
+       or public.hhd_has_permission('employee_collection','view',p_site_code)) then
+    raise exception 'Forbidden: shift-run generation denied';
+  end if;
+  if p_work_date is null then raise exception 'Work date is required'; end if;
+  v_dow:=extract(dow from p_work_date)::smallint;
+  perform pg_advisory_xact_lock(hashtextextended(lower(p_site_code||p_work_date::text),71025));
+  for t in
+    select st.id as template_id,st.process_id,st.shift_code,st.working_days,
+           pm.process_name,pm.approved_hhd_quantity
+    from public.process_shift_templates st
+    join public.process_master pm on pm.id=st.process_id
+    where st.site_code=p_site_code and st.is_active and pm.is_active
+      and st.effective_from<=p_work_date and (st.effective_to is null or st.effective_to>=p_work_date)
+      and v_dow=any(st.working_days)
+    order by pm.process_name,st.shift_code
+  loop
+    select coalesce(sum(authorized_quantity),0)::integer into v_total
+      from public.process_shift_template_custodians where template_id=t.template_id;
+    if v_total>t.approved_hhd_quantity then
+      raise exception 'Template % exceeds process ceiling %',t.process_name,t.approved_hhd_quantity;
+    end if;
+    insert into public.process_shift_runs(template_id,site_code,process_id,process_name,shift_code,
+      work_date,process_cap,generated_by)
+    values(t.template_id,p_site_code,t.process_id,t.process_name,t.shift_code,p_work_date,
+      t.approved_hhd_quantity,v_actor)
+    on conflict(template_id,work_date) do nothing
+    returning id into v_run_id;
+    if v_run_id is null then
+      select id into v_run_id from public.process_shift_runs
+       where template_id=t.template_id and work_date=p_work_date for update;
+    else v_created:=v_created+1; end if;
+    if exists(select 1 from public.process_shift_runs where id=v_run_id and process_cap<>t.approved_hhd_quantity) then
+      -- Existing daily runs retain their original process-cap snapshot.
+      null;
+    end if;
+    insert into public.allocation_entitlements(
+      site_code,employee_id,process,designation_snapshot,authorized_quantity,status,
+      reason,created_by,updated_by,process_shift_run_id,work_date,shift_code
+    )
+    select p_site_code,c.employee_id,t.process_name,e.designation,c.authorized_quantity,'active',
+      'Generated from recurring process-shift template',v_actor,v_actor,v_run_id,p_work_date,t.shift_code
+    from public.process_shift_template_custodians c
+    join public.onroll_employee_master e on e.employee_id=c.employee_id
+      and e.site_code=p_site_code and e.employment_status='active'
+    where c.template_id=t.template_id
+      and not exists(select 1 from public.allocation_entitlements a
+        where a.process_shift_run_id=v_run_id and a.employee_id=c.employee_id and a.status='active');
+    get diagnostics v_alloc = row_count;
+    insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+      collected_quantity_at_event,reason,performed_by,metadata)
+    select a.id,'shift_template_generated',null,a.authorized_quantity,0,
+      'Daily shift allocation generated from template',v_actor,
+      jsonb_build_object('process_shift_run_id',v_run_id,'work_date',p_work_date,'shift_code',t.shift_code)
+    from public.allocation_entitlements a
+    where a.process_shift_run_id=v_run_id and a.created_by=v_actor and a.created_at>=now()-interval '2 seconds';
+  end loop;
+  return jsonb_build_object('work_date',p_work_date,'runs_created',v_created,'allocations_added',v_alloc);
+end; $$;
+
+create or replace function public.hhd_list_process_shift_allocations(p_site_code text,p_work_date date)
+returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare v_rows jsonb; v_scope text; v_employee_id text;
+begin
+  v_scope:=coalesce(public.hhd_permission_scope('distribution','view',p_site_code),
+                    public.hhd_permission_scope('employee_collection','view',p_site_code));
+  if v_scope is null then raise exception 'Forbidden: process shift allocation access denied'; end if;
+  select employee_id into v_employee_id from public.app_users
+   where user_id=auth.uid() and account_status='active';
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id',a.id,'allocation_id',a.id,'process_shift_run_id',a.process_shift_run_id,
+    'site_code',a.site_code,'employee_id',a.employee_id,'employee_name',e.employee_name,
+    'designation',e.designation,'process',a.process,'shift_code',a.shift_code,'work_date',a.work_date,
+    'authorized_quantity',a.authorized_quantity,
+    'collected_quantity',coalesce(c.collected,0),
+    'pending_quantity',greatest(a.authorized_quantity-coalesce(c.collected,0),0),
+    'status',a.status,'version',a.version,'process_cap',r.process_cap,
+    'is_over_cap',false
+  ) order by a.process,a.shift_code,e.employee_name),'[]'::jsonb)
+  into v_rows
+  from public.allocation_entitlements a
+  join public.onroll_employee_master e on e.employee_id=a.employee_id
+  join public.process_shift_runs r on r.id=a.process_shift_run_id
+  left join lateral (
+    select count(*)::integer as collected from public.device_assignments da
+    where da.allocation_id=a.id and da.status='active'
+  ) c on true
+  where a.site_code=p_site_code and a.work_date=p_work_date and a.status='active'
+    and (v_scope<>'own' or a.employee_id=v_employee_id);
+  return v_rows;
+end; $$;
+
+create or replace function public.hhd_update_process_shift_allocation(
+  p_allocation_id uuid,p_authorized_quantity integer,p_reason text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_alloc public.allocation_entitlements%rowtype;
+  v_run public.process_shift_runs%rowtype; v_old integer; v_collected integer; v_other integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_alloc from public.allocation_entitlements
+   where id=p_allocation_id and status='active' for update;
+  if not found then raise exception 'Active shift allocation not found'; end if;
+  if not public.hhd_has_permission('distribution','update',v_alloc.site_code) then
+    raise exception 'Forbidden: Allocator quantity update denied';
+  end if;
+  if p_authorized_quantity<1 or nullif(trim(p_reason),'') is null then
+    raise exception 'Enter a positive quantity and reason';
+  end if;
+  select * into v_run from public.process_shift_runs where id=v_alloc.process_shift_run_id for update;
+  if not found then raise exception 'Shift run not found'; end if;
+  select count(*)::integer into v_collected from public.device_assignments
+   where allocation_id=v_alloc.id and status='active';
+  if p_authorized_quantity<v_collected then
+    raise exception 'Cannot reduce below % HHDs already collected',v_collected;
+  end if;
+  select coalesce(sum(authorized_quantity),0)::integer into v_other
+    from public.allocation_entitlements
+   where process_shift_run_id=v_run.id and status='active' and id<>v_alloc.id;
+  if v_other+p_authorized_quantity>v_run.process_cap then
+    raise exception 'Total Custodian quantity for this process and shift cannot exceed the approved process quantity of %',v_run.process_cap;
+  end if;
+  v_old:=v_alloc.authorized_quantity;
+  update public.allocation_entitlements set authorized_quantity=p_authorized_quantity,
+    reason=trim(p_reason),updated_by=v_actor,updated_at=now(),version=version+1
+   where id=v_alloc.id returning * into v_alloc;
+  insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+    collected_quantity_at_event,reason,performed_by,metadata)
+  values(v_alloc.id,case when p_authorized_quantity>v_old then 'quantity_increased' else 'quantity_reduced' end,
+    v_old,p_authorized_quantity,v_collected,trim(p_reason),v_actor,
+    jsonb_build_object('process_shift_run_id',v_run.id,'shift_code',v_run.shift_code,'work_date',v_run.work_date));
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,
+    before_data,after_data,reason)
+  values(v_actor,'distribution.shift_quantity_changed','allocation',v_alloc.id::text,v_alloc.site_code,
+    jsonb_build_object('authorized_quantity',v_old),
+    jsonb_build_object('authorized_quantity',p_authorized_quantity,'collected_quantity',v_collected),
+    trim(p_reason));
+  return jsonb_build_object('allocation_id',v_alloc.id,'previous_quantity',v_old,
+    'authorized_quantity',p_authorized_quantity,'collected_quantity',v_collected,
+    'pending_quantity',greatest(p_authorized_quantity-v_collected,0),'process_cap',v_run.process_cap);
+end; $$;
+
+create or replace function public.hhd_custodian_collect_device(
+  p_site_code text,p_allocation_id uuid,p_work_date date,p_scan_value text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_employee_id text; v_alloc public.allocation_entitlements%rowtype;
+  v_position public.device_stock_positions%rowtype; v_serial text; v_imei text;
+  v_matches integer; v_assignment uuid; v_collected integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if not public.hhd_has_permission('employee_collection','scan_assign',p_site_code) then
+    raise exception 'Forbidden: Custodian self-collection is not permitted';
+  end if;
+  select e.employee_id into v_employee_id
+  from public.app_users u join public.onroll_employee_master e
+    on e.employee_id=u.employee_id and e.linked_user_id=u.user_id
+  where u.user_id=v_actor and u.account_status='active' and e.employment_status='active'
+    and e.site_code=p_site_code;
+  if v_employee_id is null then raise exception 'Your active login is not linked to a Custodian at this site'; end if;
+  if nullif(trim(p_scan_value),'') is null then raise exception 'Scan HHD Serial or IMEI'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(lower(p_site_code||p_work_date::text),71025));
+  select * into v_alloc from public.allocation_entitlements
+   where id=p_allocation_id and site_code=p_site_code and employee_id=v_employee_id
+     and work_date=p_work_date and status='active' for update;
+  if not found then raise exception 'No active shift allocation exists for this Custodian and date'; end if;
+  select count(*)::integer into v_collected from public.device_assignments
+   where allocation_id=v_alloc.id and status='active';
+  if v_collected>=v_alloc.authorized_quantity then
+    raise exception 'Authorized HHD quantity already collected. Ask the Allocator to increase this shift allocation';
+  end if;
+  select d."Serial",d.imei_number into v_serial,v_imei from public.devices d
+   where upper(d."Serial")=upper(trim(p_scan_value)) limit 1;
+  if v_serial is null then
+    select count(*)::integer into v_matches from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_scan_value));
+    if v_matches=0 then raise exception 'HHD IMEI / Serial not found'; end if;
+    if v_matches>1 then raise exception 'IMEI is duplicated. Scan the unique asset Serial'; end if;
+    select d."Serial",d.imei_number into v_serial,v_imei from public.devices d
+     where upper(d.imei_number)=upper(trim(p_scan_value)) limit 1;
+  end if;
+  select * into v_position from public.device_stock_positions
+   where device_serial=v_serial for update;
+  if not found then raise exception 'HHD has no reconciled stock position'; end if;
+  if v_position.site_code<>p_site_code or v_position.owner_department<>'operations'
+     or v_position.stock_state<>'available' or v_position.physical_condition<>'good'
+     or v_position.functional_condition<>'working' or v_position.current_holder_type is not null
+     or v_position.current_holder_employee_id is not null then
+    raise exception 'HHD must be Good + Working, Available and unheld in Operations stock';
+  end if;
+  if exists(select 1 from public.device_assignments where device_serial=v_serial and status='active') then
+    raise exception 'HHD already has an active Custodian assignment';
+  end if;
+  if exists(select 1 from public.sto_lines sl join public.sto_headers sh on sh.id=sl.sto_id
+    where sl.device_serial=v_serial and sh.status in ('pending_approval','approved','dispatched','partially_received')) then
+    raise exception 'HHD is reserved in an open Stock Transfer Order';
+  end if;
+  insert into public.device_assignments(allocation_id,device_serial,employee_id,site_code,status,assigned_by)
+  values(v_alloc.id,v_serial,v_employee_id,p_site_code,'active',v_actor)
+  returning id into v_assignment;
+  update public.device_stock_positions set stock_state='assigned',
+    current_holder_employee_id=v_employee_id,current_holder_type='onroll',
+    updated_by=v_actor,updated_at=now(),last_reference_type='custodian_collection',
+    last_reference_id=v_assignment::text
+  where device_serial=v_serial;
+  insert into public.device_movement_ledger(
+    device_serial,imei_number,event_type,from_department,to_department,
+    from_holder_type,from_holder_id,to_holder_type,to_holder_id,site_code,
+    reference_type,reference_id,physical_condition,functional_condition,notes,performed_by,metadata
+  ) values(
+    v_serial,v_imei,'custodian_device_collected','operations','operations',
+    'operations_inventory',null,'onroll_custodian',v_employee_id,p_site_code,
+    'device_assignment',v_assignment::text,v_position.physical_condition,v_position.functional_condition,
+    'Custodian physically collected the HHD using their own authenticated account.',
+    v_actor,jsonb_build_object('allocation_id',v_alloc.id,'process',v_alloc.process,
+      'shift_code',v_alloc.shift_code,'work_date',v_alloc.work_date,'process_shift_run_id',v_alloc.process_shift_run_id)
+  );
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason)
+  values(v_actor,'employee_collection.self_scan','device_assignment',v_assignment::text,p_site_code,
+    jsonb_build_object('serial',v_serial,'imei',v_imei,'employee_id',v_employee_id,
+      'allocation_id',v_alloc.id,'process',v_alloc.process,'shift_code',v_alloc.shift_code,'work_date',v_alloc.work_date),
+    'Custodian physically collected HHD against their own process-shift authorization');
+  return jsonb_build_object('assignment_id',v_assignment,'serial',v_serial,'imei',v_imei,
+    'employee_id',v_employee_id,'allocation_id',v_alloc.id,'process',v_alloc.process,
+    'shift_code',v_alloc.shift_code,'work_date',v_alloc.work_date,
+    'collected_quantity',v_collected+1,'authorized_quantity',v_alloc.authorized_quantity,
+    'pending_quantity',greatest(v_alloc.authorized_quantity-v_collected-1,0));
+end; $$;
+
+create or replace function public.hhd_list_hoto_processes(p_site_code text,p_work_date date,p_shift_code text)
+returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare v_rows jsonb;
+begin
+  if not public.hhd_has_permission('hoto','view',p_site_code)
+     and not public.hhd_has_permission('hoto','create',p_site_code)
+     and not public.hhd_has_permission('hoto','acknowledge',p_site_code) then
+    raise exception 'Forbidden: HOTO process list denied';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('process_name',x.process_name) order by x.process_name),'[]'::jsonb)
+  into v_rows
+  from (select distinct a.process as process_name
+    from public.allocation_entitlements a
+    where a.site_code=p_site_code and a.work_date=p_work_date and a.shift_code=p_shift_code
+      and a.status='active' and exists(
+        select 1 from public.device_assignments da
+         where da.allocation_id=a.id and da.status='active'
+      )
+  ) x;
+  return v_rows;
+end; $$;
+
+create or replace function public.hhd_create_hoto_batch(
+  p_site_code text,p_process_name text,p_shift_code text,p_shift_date date,
+  p_worker_id text,p_batch_type text
+) returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_actor uuid:=auth.uid(); v_worker public.offroll_worker_master%rowtype;
+  v_permission text; v_batch public.hoto_batches%rowtype;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if p_batch_type not in ('handover','takeover','mid_shift_swap') then raise exception 'Invalid HOTO batch type'; end if;
+  v_permission:=case when p_batch_type='takeover' then 'acknowledge'
+                     when p_batch_type='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO batch action denied';
+  end if;
+  select * into v_worker from public.offroll_worker_master
+   where upper(employee_id)=upper(trim(p_worker_id)) and site_code=p_site_code
+     and employment_status='active'
+   order by last_synced_at desc limit 1;
+  if not found or v_worker.last_synced_at is null or v_worker.last_synced_at<now()-interval '26 hours' then
+    raise exception 'GC/TL must be active in the recent HR master sync';
+  end if;
+  if not exists(select 1 from public.allocation_entitlements a
+    where a.site_code=p_site_code and a.process=trim(p_process_name)
+      and a.shift_code=p_shift_code and a.work_date=p_shift_date and a.status='active') then
+    raise exception 'No active Custodian allocation exists for this process and shift';
+  end if;
+  insert into public.hoto_batches(site_code,process_name,shift_code,shift_date,batch_type,
+    worker_id,worker_name,worker_type,performed_by)
+  values(p_site_code,trim(p_process_name),p_shift_code,p_shift_date,p_batch_type,
+    v_worker.employee_id,v_worker.employee_name,v_worker.worker_type,v_actor)
+  returning * into v_batch;
+  return jsonb_build_object('batch_id',v_batch.id,'worker_id',v_worker.employee_id,
+    'worker_name',v_worker.employee_name,'worker_type',v_worker.worker_type,
+    'process_name',v_batch.process_name,'shift_code',v_batch.shift_code,
+    'shift_date',v_batch.shift_date,'batch_type',v_batch.batch_type);
+end; $$;
+
+create or replace function public.hhd_hoto_validate_worker(
+  p_employee_id text,p_site_code text,p_action text default 'handover'
+) returns jsonb language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare v_worker public.offroll_worker_master%rowtype; v_permission text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_action not in ('handover','takeover','mid_shift_swap') then raise exception 'Unsupported HOTO action'; end if;
+  v_permission:=case when p_action='takeover' then 'acknowledge'
+                     when p_action='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO worker validation not permitted';
+  end if;
+  select * into v_worker from public.offroll_worker_master
+   where upper(employee_id)=upper(trim(p_employee_id)) and site_code=p_site_code
+     and employment_status='active'
+   order by last_synced_at desc limit 1;
+  if not found then return jsonb_build_object('valid',false,'available',false,
+    'reason','GC/TL ID is not active in the HR master for this site.'); end if;
+  if v_worker.last_synced_at is null or v_worker.last_synced_at<now()-interval '26 hours' then
+    return jsonb_build_object('valid',false,'available',false,
+      'reason','HR worker master is stale. Synchronize HR data before HOTO.');
+  end if;
+  return jsonb_build_object('valid',true,'available',true,
+    'worker',jsonb_build_object('employee_id',v_worker.employee_id,'employee_name',v_worker.employee_name,
+      'worker_type',v_worker.worker_type,'site_code',v_worker.site_code,'process',v_worker.process));
+end; $$;
+
+-- Replace the old HOTO resolver so a physically collected Custodian HHD can be issued.
+create or replace function public.hhd_hoto_resolve_device(
+  p_scan_value text,p_site_code text,p_action text
+) returns jsonb
+language plpgsql
+stable security definer
+set search_path=public,auth,pg_temp
+as $$
+declare
+  v_serial text;
+  v_matches integer;
+  v_device public.devices%rowtype;
+  v_pos public.device_stock_positions%rowtype;
+  v_assignment public.device_assignments%rowtype;
+  v_holder_name text;
+  v_holder_type text;
+  v_worker_type text;
+  v_permission text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_action not in ('handover','takeover','mid_shift_swap') then raise exception 'Unsupported HOTO action'; end if;
+  v_permission:=case when p_action='takeover' then 'acknowledge'
+                     when p_action='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO action is not permitted for this site';
+  end if;
+  if nullif(trim(p_scan_value),'') is null then
+    return jsonb_build_object('valid',false,'reason','Scan or enter the HHD IMEI / barcode.');
+  end if;
+  select d."Serial" into v_serial from public.devices d
+   where upper(d."Serial")=upper(trim(p_scan_value)) limit 1;
+  if v_serial is null then
+    select count(*) into v_matches from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_scan_value));
+    if v_matches<>1 then
+      return jsonb_build_object('valid',false,'reason',
+        case when v_matches=0 then 'HHD barcode was not found in the device master.'
+             else 'This IMEI matches more than one device. Use the unique HHD Serial.' end);
+    end if;
+    select d."Serial" into v_serial from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_scan_value)) limit 1;
+  end if;
+  select * into v_device from public.devices d where d."Serial"=v_serial;
+  select * into v_pos from public.device_stock_positions p where p.device_serial=v_serial;
+  if not found then return jsonb_build_object('valid',false,'reason','No stock position exists for this HHD.'); end if;
+  if v_pos.site_code<>p_site_code then return jsonb_build_object('valid',false,'reason','This HHD is not registered at the selected site.'); end if;
+  select * into v_assignment from public.device_assignments da
+   where da.device_serial=v_serial and da.site_code=p_site_code and da.status='active'
+   order by da.assigned_at desc limit 1;
+  if not found then return jsonb_build_object('valid',false,'reason','This HHD has no active virtual custodian assignment.'); end if;
+
+  if v_pos.current_holder_type='offroll' then
+    select coalesce(w.employee_name,h.to_holder_name,v_pos.current_holder_employee_id),
+           coalesce(w.worker_type,h.offroll_worker_type)
+      into v_holder_name,v_worker_type
+      from (select 1) seed
+      left join public.offroll_worker_master w
+        on upper(w.employee_id)=upper(v_pos.current_holder_employee_id) and w.site_code=p_site_code
+      left join lateral (
+        select ht.to_holder_name,ht.offroll_worker_type from public.hoto_transactions ht
+         where ht.site_code=p_site_code and ht.device_serial=v_serial
+           and ht.to_holder_type='offroll'
+           and upper(ht.to_holder_employee_id)=upper(v_pos.current_holder_employee_id)
+         order by ht.performed_at desc limit 1
+      ) h on true;
+    v_holder_type:='offroll';
+  elsif v_pos.current_holder_type='onroll' then
+    select e.employee_name into v_holder_name from public.onroll_employee_master e
+     where upper(e.employee_id)=upper(v_pos.current_holder_employee_id) limit 1;
+    v_holder_type:='onroll';
+  elsif v_pos.owner_department='operations' and v_pos.stock_state='available'
+        and v_pos.current_holder_employee_id is null and v_pos.current_holder_type is null then
+    v_holder_name:='Operations Inventory'; v_holder_type:='operations';
+  elsif v_pos.owner_department='it' and v_pos.stock_state='available' then
+    v_holder_name:='Site IT'; v_holder_type:='it';
+  else
+    v_holder_type:=coalesce(v_pos.current_holder_type,'unknown');
+    v_holder_name:=v_pos.current_holder_employee_id;
+  end if;
+
+  if p_action='handover' then
+    if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
+      return jsonb_build_object('valid',false,'reason','Damaged or non-working HHD cannot be handed to a GC / TL.');
+    end if;
+    if v_pos.current_holder_type='offroll' then
+      return jsonb_build_object(
+        'valid',true,'requires_swap',true,
+        'device',jsonb_build_object('serial',v_serial,'imei',v_device.imei_number,
+          'make',v_device."Make",'model',v_device."Model",
+          'physical_condition',v_pos.physical_condition,'functional_condition',v_pos.functional_condition,
+          'primary_employee_id',v_assignment.employee_id),
+        'current_holder',jsonb_build_object('employee_id',v_pos.current_holder_employee_id,
+          'employee_name',v_holder_name,'worker_type',v_worker_type)
+      );
+    end if;
+    if not (v_pos.owner_department='operations' and v_pos.stock_state='assigned'
+       and v_pos.current_holder_type='onroll'
+       and v_pos.current_holder_employee_id=v_assignment.employee_id) then
+      return jsonb_build_object('valid',false,'reason','HHD must be physically collected by its linked Custodian before HOTO handover.');
+    end if;
+  elsif p_action='takeover' then
+    if v_pos.current_holder_type is distinct from 'offroll'
+       or v_pos.stock_state<>'assigned' or v_pos.owner_department<>'operations' then
+      return jsonb_build_object('valid',false,'reason','This HHD is not currently held by a GC / TL. A takeover may already be completed.');
+    end if;
+  elsif p_action='mid_shift_swap' then
+    if v_pos.current_holder_type is distinct from 'offroll'
+       or v_pos.stock_state<>'assigned' or v_pos.owner_department<>'operations' then
+      return jsonb_build_object('valid',false,'reason','Mid-shift swap requires an HHD currently held by a GC / TL.');
+    end if;
+    if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
+      return jsonb_build_object('valid',false,'reason','Damaged or non-working HHD cannot be transferred to another GC / TL.');
+    end if;
+  end if;
+  return jsonb_build_object(
+    'valid',true,'requires_swap',false,
+    'device',jsonb_build_object('serial',v_serial,'imei',v_device.imei_number,
+      'make',v_device."Make",'model',v_device."Model",
+      'physical_condition',v_pos.physical_condition,'functional_condition',v_pos.functional_condition,
+      'primary_employee_id',v_assignment.employee_id),
+    'current_holder',case when v_holder_type is null then null else
+      jsonb_build_object('holder_type',v_holder_type,'employee_id',v_pos.current_holder_employee_id,
+        'employee_name',coalesce(v_holder_name,v_pos.current_holder_employee_id),'worker_type',v_worker_type) end
+  );
+end;
+$$;
+
+-- Batch-aware HOTO transfer: multiple HHDs per GC/TL are allowed; device-level uniqueness remains.
+create or replace function public.hhd_hoto_record_transfer_batch(
+  p_device_serial text,p_offroll_employee_id text,p_site_code text,p_shift_code text,
+  p_shift_date date default current_date,p_transaction_type text default 'handover',
+  p_notes text default null,p_physical_condition text default 'good',
+  p_functional_condition text default 'working',p_manual_override boolean default false,
+  p_manual_worker_name text default null,p_manual_worker_type text default null,
+  p_override_reason text default null,p_batch_id uuid default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public,auth,pg_temp
+as $$
+declare
+  v_actor uuid:=auth.uid();
+  v_serial text;
+  v_assignment public.device_assignments%rowtype;
+  v_pos public.device_stock_positions%rowtype;
+  v_worker public.offroll_worker_master%rowtype;
+  v_worker_id text;
+  v_worker_name text;
+  v_worker_type text;
+  v_validation_source text:='hr_master';
+  v_permission text;
+  v_from_type text;
+  v_from_id text;
+  v_from_name text;
+  v_hoto_id uuid;
+  v_matches integer;
+  v_batch public.hoto_batches%rowtype;
+  v_alloc public.allocation_entitlements%rowtype;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if p_transaction_type not in ('handover','mid_shift_swap') then raise exception 'Only handover or mid-shift swap can issue an HHD'; end if;
+  if p_shift_code not in ('A','B','C') then raise exception 'Shift must be A, B or C'; end if;
+  if p_physical_condition<>'good' or p_functional_condition<>'working' then
+    raise exception 'Only Good + Working HHDs can be handed to a TL/GC';
+  end if;
+  v_permission:=case when p_transaction_type='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO action requires Asset Manager or Admin scope';
+  end if;
+  v_worker_id:=upper(trim(coalesce(p_offroll_employee_id,'')));
+  if v_worker_id='' then raise exception 'Scan or enter the TL/GC Employee ID'; end if;
+
+  select d."Serial" into v_serial from public.devices d
+   where upper(d."Serial")=upper(trim(p_device_serial)) limit 1;
+  if v_serial is null then
+    select count(*) into v_matches from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_device_serial));
+    if v_matches<>1 then raise exception 'IMEI does not resolve to exactly one device. Use unique asset Serial'; end if;
+    select d."Serial" into v_serial from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_device_serial)) limit 1;
+  end if;
+  select * into v_assignment from public.device_assignments
+   where device_serial=v_serial and site_code=p_site_code and status='active'
+   order by assigned_at desc limit 1 for update;
+  if not found then raise exception 'Device has no active Custodian collection at this site'; end if;
+  select * into v_alloc from public.allocation_entitlements where id=v_assignment.allocation_id for update;
+  if not found or v_alloc.work_date is distinct from coalesce(p_shift_date,current_date)
+     or v_alloc.shift_code is distinct from p_shift_code then
+    raise exception 'HHD is not collected against the selected date and shift';
+  end if;
+  if p_batch_id is null then raise exception 'Create a HOTO batch before scanning HHDs'; end if;
+  select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
+  if not found or v_batch.worker_id<>v_worker_id
+     or v_batch.shift_code<>p_shift_code
+     or v_batch.shift_date<>coalesce(p_shift_date,current_date)
+     or lower(v_batch.process_name)<>lower(v_alloc.process)
+     or v_batch.batch_type<>p_transaction_type then
+    raise exception 'HOTO batch does not match this worker, process, shift or allocation';
+  end if;
+  select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
+  if not found or v_pos.site_code<>p_site_code then raise exception 'Device is not registered at the selected site'; end if;
+  if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
+    raise exception 'Device is recorded as damaged or non-working. It cannot be issued to a GC / TL';
+  end if;
+
+  if p_transaction_type='handover' then
+    if v_pos.current_holder_type='offroll' then raise exception 'Device is currently held by another GC / TL. Use Mid-shift Swap'; end if;
+    if not (v_pos.owner_department='operations' and v_pos.stock_state='assigned'
+       and v_pos.current_holder_type='onroll'
+       and v_pos.current_holder_employee_id=v_assignment.employee_id) then
+      raise exception 'Handover requires the HHD to be physically collected by its linked Custodian';
+    end if;
+  else
+    if v_pos.owner_department<>'operations' or v_pos.stock_state<>'assigned'
+       or v_pos.current_holder_type<>'offroll' then
+      raise exception 'Mid-shift swap requires a device currently held by a GC / TL';
+    end if;
+  end if;
+
+  if p_manual_override then
+    if nullif(trim(p_manual_worker_name),'') is null or p_manual_worker_type not in ('GC','TL')
+       or nullif(trim(p_override_reason),'') is null then
+      raise exception 'Manual override requires worker name, worker type and reason';
+    end if;
+    select * into v_worker from public.offroll_worker_master
+     where upper(employee_id)=v_worker_id and site_code=p_site_code and employment_status='active'
+     order by last_synced_at desc limit 1;
+    if found and v_worker.last_synced_at is not null and v_worker.last_synced_at>=now()-interval '26 hours' then
+      raise exception 'This GC / TL exists in the active HR master. Revalidate the master instead of overriding';
+    end if;
+    v_worker_name:=trim(p_manual_worker_name);
+    v_worker_type:=p_manual_worker_type;
+    v_validation_source:='manual_override';
+  else
+    select * into v_worker from public.offroll_worker_master
+     where upper(employee_id)=v_worker_id and site_code=p_site_code and employment_status='active'
+     order by last_synced_at desc limit 1;
+    if not found then raise exception 'TL/GC Employee ID is not active in the HR master for this site'; end if;
+    if v_worker.last_synced_at is null or v_worker.last_synced_at<now()-interval '26 hours' then
+      raise exception 'HR worker master is stale. Run HR Sheet synchronization or complete a documented manual override';
+    end if;
+    v_worker_name:=v_worker.employee_name;
+    v_worker_type:=v_worker.worker_type;
+  end if;
+
+
+  v_from_type:=coalesce(v_pos.current_holder_type,
+    case when v_pos.owner_department='operations' then 'operations' else null end);
+  v_from_id:=v_pos.current_holder_employee_id;
+  if v_from_type is null then raise exception 'Current HHD physical custody is not recorded'; end if;
+  if p_transaction_type='mid_shift_swap' and v_from_type<>'offroll' then
+    raise exception 'Mid-shift swap requires a current GC / TL holder';
+  end if;
+  if p_transaction_type='mid_shift_swap' and upper(coalesce(v_from_id,''))=v_worker_id then
+    raise exception 'This GC / TL is already the current holder';
+  end if;
+  if v_from_type='offroll' then
+    select coalesce(w.employee_name,h.to_holder_name,v_from_id) into v_from_name
+      from (select 1) seed
+      left join public.offroll_worker_master w
+        on upper(w.employee_id)=upper(v_from_id) and w.site_code=p_site_code
+      left join lateral (
+        select ht.to_holder_name from public.hoto_transactions ht
+         where ht.site_code=p_site_code and ht.device_serial=v_serial
+           and ht.to_holder_type='offroll' and upper(ht.to_holder_employee_id)=upper(v_from_id)
+         order by ht.performed_at desc limit 1
+      ) h on true;
+  elsif v_from_type='onroll' then
+    select e.employee_name into v_from_name from public.onroll_employee_master e
+     where upper(e.employee_id)=upper(v_from_id) limit 1;
+  else
+    v_from_name:='Operations Inventory';
+  end if;
+
+  update public.device_stock_positions
+     set owner_department='operations',stock_state='assigned',
+         current_holder_employee_id=v_worker_id,current_holder_type='offroll',
+         physical_condition=p_physical_condition,functional_condition=p_functional_condition,
+         updated_by=v_actor,updated_at=now(),last_reference_type='hoto',last_reference_id=null
+   where device_serial=v_serial;
+
+  insert into public.hoto_transactions(
+    site_code,device_serial,primary_assignment_id,batch_id,process_shift_run_id,process_name,custodian_employee_id,
+    shift_date,shift_code,transaction_type,from_holder_type,from_holder_employee_id,to_holder_type,to_holder_employee_id,offroll_worker_type,
+    physical_condition,functional_condition,notes,performed_by,from_holder_name,to_holder_name,
+    worker_validation_source,manual_override_reason,manual_override_by,manual_override_at
+  ) values(
+    p_site_code,v_serial,v_assignment.id,p_batch_id,v_alloc.process_shift_run_id,v_alloc.process,v_assignment.employee_id,
+    coalesce(p_shift_date,current_date),p_shift_code,p_transaction_type,
+    v_from_type,v_from_id,'offroll',v_worker_id,v_worker_type,
+    p_physical_condition,p_functional_condition,nullif(trim(p_notes),''),v_actor,v_from_name,v_worker_name,
+    v_validation_source,case when p_manual_override then trim(p_override_reason) end,
+    case when p_manual_override then v_actor end,case when p_manual_override then now() end
+  ) returning id into v_hoto_id;
+
+  update public.device_stock_positions set last_reference_id=v_hoto_id::text where device_serial=v_serial;
+
+  insert into public.device_movement_ledger(
+    device_serial,event_type,from_department,to_department,from_holder_type,from_holder_id,
+    to_holder_type,to_holder_id,site_code,reference_type,reference_id,
+    physical_condition,functional_condition,notes,performed_by
+  ) values(
+    v_serial,'hoto_'||p_transaction_type,'operations','operations',
+    v_from_type,v_from_id,'offroll',v_worker_id,p_site_code,'hoto',v_hoto_id::text,
+    p_physical_condition,p_functional_condition,p_notes,v_actor
+  );
+
+  insert into public.admin_audit_events(
+    actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason
+  ) values(
+    v_actor,'hoto.'||p_transaction_type,'hoto_transaction',v_hoto_id::text,p_site_code,
+    jsonb_build_object('serial',v_serial,'from_holder_type',v_from_type,'from_holder_id',v_from_id,
+      'from_holder_name',v_from_name,'to_holder_type','offroll','to_holder_id',v_worker_id,
+      'to_holder_name',v_worker_name,'worker_type',v_worker_type,'shift_code',p_shift_code,
+      'validation_source',v_validation_source),
+    coalesce(nullif(trim(p_notes),''),case when p_manual_override then trim(p_override_reason) else 'Shift HOTO recorded' end)
+  );
+  if p_manual_override then
+    insert into public.admin_audit_events(
+      actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason
+    ) values(
+      v_actor,'hoto.manual_override','hoto_transaction',v_hoto_id::text,p_site_code,
+      jsonb_build_object('worker_id',v_worker_id,'worker_name',v_worker_name,
+        'worker_type',v_worker_type,'validation_source','manual_override','shift_code',p_shift_code),
+      trim(p_override_reason)
+    );
+  end if;
+  return jsonb_build_object('hoto_id',v_hoto_id,'serial',v_serial,'site_code',p_site_code,
+    'from_holder_type',v_from_type,'from_holder_id',v_from_id,'from_holder_name',v_from_name,
+    'to_holder_type','offroll','to_holder_id',v_worker_id,'to_holder_name',v_worker_name,
+    'worker_name',v_worker_name,'worker_type',v_worker_type,'shift_code',p_shift_code,
+    'transaction_type',p_transaction_type,'worker_validation_source',v_validation_source);
+end;
+$$;
+
+-- Shift-end takeover closes the Custodian assignment and returns the device into IT stock.
+create or replace function public.hhd_hoto_takeover_to_it_batch(
+  p_device_serial text,p_site_code text,p_shift_code text,p_shift_date date default current_date,
+  p_physical_condition text default 'good',p_functional_condition text default 'working',
+  p_notes text default null,p_expected_holder_employee_id text,p_batch_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public,auth,pg_temp
+as $$
+declare
+  v_actor uuid:=auth.uid();
+  v_serial text;
+  v_matches integer;
+  v_device public.devices%rowtype;
+  v_assignment public.device_assignments%rowtype;
+  v_pos public.device_stock_positions%rowtype;
+  v_from_id text;
+  v_from_name text;
+  v_worker_type text;
+  v_hoto_id uuid;
+  v_stock_state text;
+  v_batch public.hoto_batches%rowtype;
+  v_alloc public.allocation_entitlements%rowtype;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  if p_shift_code not in ('A','B','C') then raise exception 'Shift must be A, B or C'; end if;
+  if p_physical_condition not in ('good','damaged')
+     or p_functional_condition not in ('working','not_working') then
+    raise exception 'Select a valid physical and functional condition';
+  end if;
+  if not public.hhd_has_permission('hoto','acknowledge',p_site_code) then
+    raise exception 'Forbidden: HOTO takeover requires Asset Manager or Admin permission';
+  end if;
+  select d."Serial" into v_serial from public.devices d
+   where upper(d."Serial")=upper(trim(p_device_serial)) limit 1;
+  if v_serial is null then
+    select count(*) into v_matches from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_device_serial));
+    if v_matches<>1 then raise exception 'IMEI does not resolve to exactly one device'; end if;
+    select d."Serial" into v_serial from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_device_serial)) limit 1;
+  end if;
+  select * into v_device from public.devices where "Serial"=v_serial;
+  select * into v_assignment from public.device_assignments
+   where device_serial=v_serial and site_code=p_site_code and status='active'
+   order by assigned_at desc limit 1 for update;
+  if not found then raise exception 'No active virtual custodian assignment exists'; end if;
+  select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
+  if not found or v_pos.site_code<>p_site_code then raise exception 'HHD is not registered at the selected site'; end if;
+  if v_pos.current_holder_type is distinct from 'offroll'
+     or v_pos.stock_state<>'assigned' or v_pos.owner_department<>'operations'
+     or upper(coalesce(v_pos.current_holder_employee_id,''))<>upper(trim(coalesce(p_expected_holder_employee_id,''))) then
+    raise exception 'This HHD is not currently held by the selected GC / TL';
+  end if;
+  if p_batch_id is null then raise exception 'Create a takeover batch before scanning HHDs'; end if;
+  select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
+  if not found or v_batch.batch_type<>'takeover'
+     or v_batch.worker_id<>upper(trim(p_expected_holder_employee_id))
+     or v_batch.shift_code<>p_shift_code
+     or v_batch.shift_date<>coalesce(p_shift_date,current_date) then
+    raise exception 'Takeover batch does not match the current holder or shift';
+  end if;
+  select * into v_alloc from public.allocation_entitlements where id=v_assignment.allocation_id for update;
+  if not found or v_alloc.shift_code is distinct from p_shift_code
+     or v_alloc.work_date is distinct from coalesce(p_shift_date,current_date)
+     or lower(v_alloc.process)<>lower(v_batch.process_name) then
+    raise exception 'HHD is not linked to the selected process and shift allocation';
+  end if;
+  v_from_id:=v_pos.current_holder_employee_id;
+  select coalesce(w.employee_name,h.to_holder_name,v_from_id),
+         coalesce(w.worker_type,h.offroll_worker_type)
+    into v_from_name,v_worker_type
+    from (select 1) seed
+    left join public.offroll_worker_master w
+      on upper(w.employee_id)=upper(v_from_id) and w.site_code=p_site_code
+    left join lateral (
+      select ht.to_holder_name,ht.offroll_worker_type from public.hoto_transactions ht
+       where ht.site_code=p_site_code and ht.device_serial=v_serial
+         and ht.to_holder_type='offroll' and upper(ht.to_holder_employee_id)=upper(v_from_id)
+       order by ht.performed_at desc limit 1
+    ) h on true;
+  v_stock_state:=case when p_physical_condition='good' and p_functional_condition='working'
+                      then 'available' else 'quarantined' end;
+  perform set_config('app.hhd_condition_notes',
+    coalesce(p_notes,'HHD returned from GC/TL through HOTO takeover to Operations inventory'),true);
+  update public.device_stock_positions
+     set owner_department='it',stock_state=v_stock_state,
+         current_holder_employee_id=null,current_holder_type=null,
+         physical_condition=p_physical_condition,functional_condition=p_functional_condition,
+         updated_by=v_actor,updated_at=now(),last_reference_type='hoto_takeover',last_reference_id=null
+   where device_serial=v_serial;
+  insert into public.hoto_transactions(
+    site_code,device_serial,primary_assignment_id,shift_date,shift_code,transaction_type,
+    from_holder_type,from_holder_employee_id,to_holder_type,to_holder_employee_id,
+    offroll_worker_type,physical_condition,functional_condition,notes,performed_by,
+    from_holder_name,to_holder_name,worker_validation_source
+  ) values(
+    p_site_code,v_serial,v_assignment.id,coalesce(p_shift_date,current_date),p_shift_code,'takeover',
+    'offroll',v_from_id,'operations',null,v_worker_type,p_physical_condition,p_functional_condition,
+    nullif(trim(p_notes),''),v_actor,v_from_name,'Operations Inventory','system'
+  ) returning id into v_hoto_id;
+  update public.device_stock_positions
+     set last_reference_id=v_hoto_id::text where device_serial=v_serial;
+  update public.device_assignments
+     set status='returned',returned_by=v_actor,returned_at=now(),
+         return_physical_condition=p_physical_condition,
+         return_functional_condition=p_functional_condition,
+         return_notes=nullif(trim(p_notes),'')
+   where id=v_assignment.id and status='active';
+  insert into public.device_movement_ledger(
+    device_serial,imei_number,event_type,from_department,to_department,
+    from_holder_type,from_holder_id,to_holder_type,to_holder_id,site_code,
+    reference_type,reference_id,physical_condition,functional_condition,notes,performed_by
+  ) values(
+    v_serial,v_device.imei_number,'hoto_takeover','operations','operations',
+    'offroll',v_from_id,'operations_inventory',null,p_site_code,
+    'hoto',v_hoto_id::text,p_physical_condition,p_functional_condition,p_notes,v_actor
+  );
+  insert into public.admin_audit_events(
+    actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason
+  ) values(
+    v_actor,'hoto.takeover','hoto_transaction',v_hoto_id::text,p_site_code,
+    jsonb_build_object('serial',v_serial,'imei',v_device.imei_number,'from_holder_id',v_from_id,
+      'from_holder_name',v_from_name,'to_department','it','to_holder_name','IT Department',
+      'stock_state',v_stock_state,'physical_condition',p_physical_condition,
+      'functional_condition',p_functional_condition,'shift_code',p_shift_code),
+    coalesce(nullif(trim(p_notes),''),'HHD received into IT custody after GC/TL shift end')
+  );
+  return jsonb_build_object('hoto_id',v_hoto_id,'serial',v_serial,'imei',v_device.imei_number,
+    'site_code',p_site_code,'from_holder_id',v_from_id,'from_holder_name',v_from_name,
+    'to_department','it','to_holder_name','IT Department',
+    'stock_state',v_stock_state,'transaction_type','takeover','shift_code',p_shift_code);
+end;
+$$;
+
+revoke all on function public.hhd_list_process_master(text) from public,anon;
+revoke all on function public.hhd_upsert_process_master(text,text,integer,boolean,uuid) from public,anon;
+revoke all on function public.hhd_save_process_shift_template(text,uuid,text,date,date,smallint[],jsonb,uuid) from public,anon;
+revoke all on function public.hhd_list_process_shift_templates(text) from public,anon;
+revoke all on function public.hhd_generate_process_shift_runs(text,date) from public,anon;
+revoke all on function public.hhd_list_process_shift_allocations(text,date) from public,anon;
+revoke all on function public.hhd_update_process_shift_allocation(uuid,integer,text) from public,anon;
+revoke all on function public.hhd_custodian_collect_device(text,uuid,date,text) from public,anon;
+revoke all on function public.hhd_list_hoto_processes(text,date,text) from public,anon;
+revoke all on function public.hhd_create_hoto_batch(text,text,text,date,text,text) from public,anon;
+revoke all on function public.hhd_hoto_validate_worker(text,text,text) from public,anon;
+revoke all on function public.hhd_hoto_resolve_device(text,text,text) from public,anon;
+revoke all on function public.hhd_hoto_record_transfer_batch(text,text,text,text,date,text,text,text,text,boolean,text,text,text,uuid) from public,anon;
+revoke all on function public.hhd_hoto_takeover_to_operations(text,text,text,date,text,text,text) from public,anon,authenticated;
+
+grant execute on function public.hhd_list_process_master(text) to authenticated;
+grant execute on function public.hhd_upsert_process_master(text,text,integer,boolean,uuid) to authenticated;
+grant execute on function public.hhd_save_process_shift_template(text,uuid,text,date,date,smallint[],jsonb,uuid) to authenticated;
+grant execute on function public.hhd_list_process_shift_templates(text) to authenticated;
+grant execute on function public.hhd_generate_process_shift_runs(text,date) to authenticated;
+grant execute on function public.hhd_list_process_shift_allocations(text,date) to authenticated;
+grant execute on function public.hhd_update_process_shift_allocation(uuid,integer,text) to authenticated;
+grant execute on function public.hhd_custodian_collect_device(text,uuid,date,text) to authenticated;
+grant execute on function public.hhd_list_hoto_processes(text,date,text) to authenticated;
+grant execute on function public.hhd_create_hoto_batch(text,text,text,date,text,text) to authenticated;
+grant execute on function public.hhd_hoto_validate_worker(text,text,text) to authenticated;
+grant execute on function public.hhd_hoto_resolve_device(text,text,text) to authenticated;
+grant execute on function public.hhd_hoto_record_transfer_batch(text,text,text,text,date,text,text,text,text,boolean,text,text,text,uuid) to authenticated;
+grant execute on function public.hhd_hoto_takeover_to_it_batch(text,text,text,date,text,text,text,text,uuid) to authenticated;
+
+commit;
