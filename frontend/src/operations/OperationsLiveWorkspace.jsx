@@ -16,6 +16,10 @@ const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Num
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
 const human = (v) => String(v || '').replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase());
 const code = (v) => String(v || '').toUpperCase();
+const todayLocal = () => {
+  const d = new Date();
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+};
 
 function Button({ children, onClick, disabled, tone = 'primary', type = 'button' }) {
   return <button type={type} className={`ol-button ol-button-${tone}`} onClick={onClick} disabled={disabled}>{children}</button>;
@@ -35,12 +39,19 @@ const ROLE_LABELS = {
 const roleName = (value) => ROLE_LABELS[value] || human(value);
 const roleLabel = (role) => ROLE_LABELS[role?.role_code] || role?.role_name || roleName(role?.role_code);
 
-function ScanInput({ value, onChange, placeholder = 'Scan barcode or type value', required = false, listId, listOptions = [] }) {
+function ScanInput({ value, onChange, placeholder = 'Scan barcode or type value', required = false, listId, listOptions = [], autoCamera = false }) {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const videoRef = useRef(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (autoCamera) {
+      setCameraError('');
+      setCameraOpen(true);
+    }
+  }, [autoCamera]);
 
   useEffect(() => {
     if (!cameraOpen) return undefined;
@@ -155,6 +166,20 @@ export default function OperationsLiveWorkspace() {
   const [search, setSearch] = useState('');
   const [allocationForm, setAllocationForm] = useState({ employee_id: '', process: '', quantity: 1, reason: '' });
   const [scanForm, setScanForm] = useState({ allocation_id: '', scan_value: '' });
+  const [workDate, setWorkDate] = useState(todayLocal());
+  const [processMaster, setProcessMaster] = useState([]);
+  const [shiftTemplates, setShiftTemplates] = useState([]);
+  const [shiftAllocations, setShiftAllocations] = useState([]);
+  const [processForm, setProcessForm] = useState({ process_id: '', process_name: '', approved_hhd_quantity: 1 });
+  const [templateForm, setTemplateForm] = useState({
+    template_id: '', process_id: '', shift_code: 'A', effective_from: todayLocal(),
+    effective_to: '', working_days: [0,1,2,3,4,5,6], custodians: [],
+  });
+  const [templateMember, setTemplateMember] = useState({ employee_id: '', authorized_quantity: 1 });
+  const [allocationEdits, setAllocationEdits] = useState({});
+  const [allocationReasons, setAllocationReasons] = useState({});
+  const [custodianScanForm, setCustodianScanForm] = useState({ allocation_id: '', scan_value: '' });
+  const [custodianCameraKey, setCustodianCameraKey] = useState(0);
   const [userForm, setUserForm] = useState({ email: '', login_id: '', employee_id: '', full_name: '', role_code: 'assigned_employee', site_code: '', site_codes: [], designation: 'Lead', process: '', password: '' });
   const [roleForm, setRoleForm] = useState({ role_name: '', role_code: '', description: '', scope_type: 'assigned_sites' });
   const [selectedRole, setSelectedRole] = useState('site_lead');
@@ -173,6 +198,9 @@ export default function OperationsLiveWorkspace() {
   const selectedEmployee = employees.find((e) => e.employee_id === allocationForm.employee_id);
   const allocatableEmployees = employees.filter((e) => ['lead','srlead','seniorlead','am'].includes(String(e.designation || '').toLowerCase().replace(/[^a-z]/g, '')));
   const activeAllocation = allocations.find((a) => a.id === scanForm.allocation_id) || allocations.find((a) => a.status === 'active');
+  const selectedProcess = processMaster.find((p) => p.id === processForm.process_id);
+  const selectedCustodianAllocation = shiftAllocations.find((a) => a.id === custodianScanForm.allocation_id)
+    || shiftAllocations.find((a) => a.status === 'active');
   const selectedRoleGrants = useMemo(() => Object.fromEntries(roleData.role_permissions.filter((g) => g.role_code === selectedRole).map((g) => [g.permission_code, g])), [roleData, selectedRole]);
 
   const flash = (message, kind = 'success') => {
@@ -240,6 +268,26 @@ export default function OperationsLiveWorkspace() {
         const emp = await safe(() => operationsApi.listAllocatableEmployees(siteCode), []);
         setEmployees(Array.isArray(emp) ? emp : []);
       } else setEmployees([]);
+
+      const generatedRuns = await safe(() => operationsApi.generateProcessShiftRuns(siteCode, workDate), null);
+      const processRows = await safe(() => operationsApi.listProcessMaster(siteCode), []);
+      setProcessMaster(Array.isArray(processRows) ? processRows : []);
+      if (can('distribution', 'view')) {
+        const templates = await safe(() => operationsApi.listProcessShiftTemplates(siteCode), []);
+        setShiftTemplates(Array.isArray(templates) ? templates : []);
+      } else setShiftTemplates([]);
+      if (can('distribution', 'view') || can('employee_collection', 'view')) {
+        const daily = await safe(() => operationsApi.listProcessShiftAllocations(siteCode, workDate), []);
+        const rows = Array.isArray(daily) ? daily : [];
+        setShiftAllocations(rows);
+        setCustodianScanForm((current) => ({
+          ...current,
+          allocation_id: rows.some((row) => row.id === current.allocation_id)
+            ? current.allocation_id
+            : (rows[0]?.id || ''),
+        }));
+      } else setShiftAllocations([]);
+
       if (can('hoto', 'view') || can('hoto', 'create') || can('hoto', 'acknowledge') || can('hoto', 'swap')) {
         const workers = await safe(() => operationsApi.listOffrollWorkers(siteCode), []);
         setOffrollWorkers(Array.isArray(workers) ? workers : []);
@@ -277,7 +325,7 @@ export default function OperationsLiveWorkspace() {
     } finally {
       setBusy(false);
     }
-  }, [context, can, isAdmin]);
+  }, [context, can, isAdmin, workDate]);
 
   const loadConditionDashboard = useCallback(async () => {
     if (!context || !site || !can('inventory', 'condition_history')) return;
@@ -382,29 +430,99 @@ export default function OperationsLiveWorkspace() {
 
   const refresh = () => loadSiteData(site);
 
-  const saveAllocation = async (e) => {
+  const saveProcess = async (e) => {
     e.preventDefault();
-    if (!selectedEmployee) return flash('Select an active on-roll employee at this site.', 'error');
     try {
-      const result = await operationsApi.addAllocationQuantity({
-        site_code: site, employee_id: selectedEmployee.employee_id, process: allocationForm.process.trim(),
-        additional_quantity: Number(allocationForm.quantity), reason: allocationForm.reason,
+      const result = await operationsApi.upsertProcessMaster({
+        site_code: site,
+        process_id: processForm.process_id || null,
+        process_name: processForm.process_name.trim(),
+        approved_hhd_quantity: Number(processForm.approved_hhd_quantity),
+        is_active: true,
       });
-      flash(`Added ${result.additional_quantity} HHD(s). Cumulative authorization: ${result.authorized_quantity}; pending virtual mapping: ${result.pending_quantity}.`);
-      setAllocationForm({ employee_id: '', process: '', quantity: 1, reason: '' });
+      flash(`Process ${result.process_name} saved. Approved ceiling: ${result.approved_hhd_quantity} HHDs per shift.`);
+      setProcessForm({ process_id: '', process_name: '', approved_hhd_quantity: 1 });
       await loadSiteData(site);
-    } catch (e2) { flash(e2.message || 'Allocation could not be saved.', 'error'); }
+    } catch (e2) { flash(e2.message || 'Process configuration could not be saved.', 'error'); }
   };
 
-  const scanAssign = async (e) => {
+  const addTemplateCustodian = () => {
+    if (!templateMember.employee_id) return flash('Select a Custodian.', 'error');
+    const quantity = Number(templateMember.authorized_quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) return flash('Custodian quantity must be a positive whole number.', 'error');
+    if (templateForm.custodians.some((x) => x.employee_id === templateMember.employee_id)) {
+      return flash('This Custodian is already included in the template.', 'error');
+    }
+    setTemplateForm((current) => ({
+      ...current,
+      custodians: [...current.custodians, { employee_id: templateMember.employee_id, authorized_quantity: quantity }],
+    }));
+    setTemplateMember({ employee_id: '', authorized_quantity: 1 });
+  };
+
+  const saveShiftTemplate = async (e) => {
     e.preventDefault();
-    if (!activeAllocation) return flash('No active employee allocation found.', 'error');
+    if (!templateForm.process_id) return flash('Select a process.', 'error');
+    if (!templateForm.custodians.length) return flash('Add at least one Custodian.', 'error');
     try {
-      const result = await operationsApi.scanAssignDevice(site, activeAllocation.id, scanForm.scan_value.trim());
-      flash(`${result.serial} mapped virtually to custodian ${result.employee_id}. Physical stock remains in Operations. ${result.pending_quantity} mapping(s) remain.`);
-      setScanForm((x) => ({ ...x, scan_value: '' }));
+      const result = await operationsApi.saveProcessShiftTemplate({
+        ...templateForm,
+        site_code: site,
+        effective_to: templateForm.effective_to || null,
+        custodians: templateForm.custodians,
+      });
+      flash(`${result.process_name} Shift ${result.shift_code} template saved. Custodian quantity total: ${result.total_quantity}/${processMaster.find((p) => p.id === result.process_id)?.approved_hhd_quantity || '—'}.`);
+      setTemplateForm({
+        template_id: '', process_id: '', shift_code: 'A', effective_from: workDate,
+        effective_to: '', working_days: [0,1,2,3,4,5,6], custodians: [],
+      });
       await loadSiteData(site);
-    } catch (e2) { flash(e2.message || 'Device assignment failed.', 'error'); }
+    } catch (e2) { flash(e2.message || 'Shift template could not be saved.', 'error'); }
+  };
+
+  const editShiftTemplate = (row) => {
+    setTemplateForm({
+      template_id: row.id,
+      process_id: row.process_id,
+      shift_code: row.shift_code,
+      effective_from: row.effective_from,
+      effective_to: row.effective_to || '',
+      working_days: row.working_days || [0,1,2,3,4,5,6],
+      custodians: (row.custodians || []).map((c) => ({ employee_id: c.employee_id, authorized_quantity: c.authorized_quantity })),
+    });
+  };
+
+  const saveShiftQuantity = async (allocation) => {
+    const quantity = Number(allocationEdits[allocation.id] ?? allocation.authorized_quantity);
+    const reason = String(allocationReasons[allocation.id] || '').trim();
+    if (!Number.isInteger(quantity) || quantity < 1) return flash('Enter a positive whole number for the new quantity.', 'error');
+    if (!reason) return flash('Enter a reason for the shift quantity change.', 'error');
+    try {
+      const result = await operationsApi.updateProcessShiftAllocation(allocation.id, quantity, reason);
+      flash(`${allocation.employee_name}: authorization updated to ${result.authorized_quantity}. Pending: ${result.pending_quantity}.`);
+      setAllocationEdits((current) => ({ ...current, [allocation.id]: undefined }));
+      setAllocationReasons((current) => ({ ...current, [allocation.id]: '' }));
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'Shift allocation could not be updated.', 'error'); }
+  };
+
+  const collectCustodianDevice = async (e) => {
+    e.preventDefault();
+    const allocation = selectedCustodianAllocation;
+    if (!allocation) return flash('No active shift allocation is available for this Custodian.', 'error');
+    if (!custodianScanForm.scan_value.trim()) return flash('Scan HHD Serial or IMEI first.', 'error');
+    try {
+      const result = await operationsApi.collectCustodianDevice({
+        site_code: site,
+        allocation_id: allocation.id,
+        work_date: workDate,
+        scan_value: custodianScanForm.scan_value.trim(),
+      });
+      flash(`${result.serial} collected under ${result.employee_id} · ${result.process} · Shift ${result.shift_code}. ${result.pending_quantity} HHD(s) pending.`);
+      setCustodianScanForm((current) => ({ ...current, scan_value: '' }));
+      setCustodianCameraKey((current) => current + 1);
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'Custodian HHD collection failed.', 'error'); }
   };
 
   const returnDevice = async (serial) => {
@@ -661,13 +779,13 @@ export default function OperationsLiveWorkspace() {
         <div className="ol-welcome"><div><span className="ol-eyebrow">SITE WORKSPACE</span><h2>{site || 'No site assigned'}</h2><p>Authenticated as {primaryRoleName}. Only assigned site and record permissions are available.</p></div><Pill tone="info">{currentRoles.map((r) => roleLabel(r)).join(' / ') || 'No role'}</Pill></div>
         <div className="ol-metric-grid">
           <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working + unallocated" icon={Boxes} tone="blue"/>
-          <Metric title="GC / TL deployed HHDs" value={fmt(summary.assigned)} note="Physical devices currently held on shift" icon={Smartphone} tone="violet"/>
+          <Metric title="HHDs assigned / deployed" value={fmt(summary.assigned)} note="Custodian and GC/TL physical custody" icon={Smartphone} tone="violet"/>
           <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
         <div className="ol-two-col">
-          <Panel title="Virtual custodian allocation progress" subtitle="Allocator-authorized quantity versus HHDs mapped virtually by the Asset Manager">
-            <div className="ol-simple-table"><table><thead><tr><th>Employee</th><th>Process</th><th>Authorized</th><th>Mapped</th><th>Pending mapping</th></tr></thead><tbody>{(workspace?.allocations || []).slice(0, 8).map((a) => <tr key={a.id}><td><strong>{a.employee_name}</strong><small>{a.employee_id}</small></td><td>{a.process}</td><td>{a.authorized_quantity}</td><td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td></tr>)}</tbody></table>{!(workspace?.allocations || []).length && <Empty title="No allocations found" detail="Site allocations will appear here once created."/>}</div>
+          <Panel title="Process / shift allocation progress" subtitle={`Daily Custodian authorization and physical collection · ${workDate}`}>
+            <div className="ol-simple-table"><table><thead><tr><th>Process</th><th>Shift</th><th>Custodian</th><th>Authorized</th><th>Collected</th><th>Pending</th><th>Process cap</th></tr></thead><tbody>{shiftAllocations.slice(0, 12).map((a) => <tr key={a.id}><td>{a.process}</td><td>{a.shift_code}</td><td><strong>{a.employee_name}</strong><small>{a.employee_id}</small></td><td>{a.authorized_quantity}</td><td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td><td>{a.process_cap}</td></tr>)}</tbody></table>{!shiftAllocations.length && <Empty title="No shift allocations" detail="Generate the daily shift runs from recurring templates to show Custodian allocations."/>}</div>
           </Panel>
           <Panel title="Site controls" subtitle="Fast access to common operations">
             <div className="ol-shortcuts">{nav.filter((n) => n.id !== 'overview').slice(0, 6).map((n) => { const Icon = n.icon; return <button key={n.id} onClick={() => setPage(n.id)}><Icon size={18}/><span>{n.label}</span><ChevronRight size={15}/></button>; })}</div>
@@ -683,39 +801,85 @@ export default function OperationsLiveWorkspace() {
       </>}
 
       {page === 'allocations' && <>
-        {(can('distribution', 'create') || can('distribution', 'update')) && <Panel title="Add HHD quantity to a custodian" subtitle="Allocator controls virtual quantity entitlement. This quantity is cumulative: each submission adds to the existing authorization.">
-          <form className="ol-form-grid" onSubmit={saveAllocation}>
-            <Field label="Custodian"><select value={allocationForm.employee_id} onChange={(e) => { const emp = employees.find((x) => x.employee_id === e.target.value); setAllocationForm((f) => ({ ...f, employee_id: e.target.value, process: emp?.process || f.process })); }} required><option value="">Select active custodian</option>{allocatableEmployees.map((e) => <option key={e.employee_id} value={e.employee_id}>{e.employee_name} · {e.employee_id} · {e.designation}</option>)}</select></Field>
-            <Field label="Process"><input value={allocationForm.process} onChange={(e) => setAllocationForm({ ...allocationForm, process: e.target.value })} placeholder="Inbound / Outbound / Processing" required/></Field>
-            <Field label="Additional HHD quantity"><input type="number" min="1" step="1" value={allocationForm.quantity} onChange={(e) => setAllocationForm({ ...allocationForm, quantity: e.target.value })} required/></Field>
-            <Field label="Reason for additional quantity"><input value={allocationForm.reason} onChange={(e) => setAllocationForm({ ...allocationForm, reason: e.target.value })} placeholder="Shift requirement / manpower increase" required/></Field>
-            <div className="ol-form-actions"><Button type="submit" disabled={busy || !allocationForm.employee_id}>Add quantity</Button></div>
+        {can('distribution', 'create') || can('distribution', 'update') ? <Panel title="Process HHD authorization" subtitle="Allocator sets the approved HHD ceiling per process. This cap applies independently to each shift.">
+          <form className="ol-form-grid" onSubmit={saveProcess}>
+            <Field label="Existing process"><select value={processForm.process_id} onChange={(e) => {
+              const row = processMaster.find((p) => p.id === e.target.value);
+              setProcessForm({ process_id: e.target.value, process_name: row?.process_name || '', approved_hhd_quantity: row?.approved_hhd_quantity || 1 });
+            }}><option value="">Create new process</option>{processMaster.map((p) => <option key={p.id} value={p.id}>{p.process_name} · {p.approved_hhd_quantity} HHDs/shift</option>)}</select></Field>
+            <Field label="Process name"><input value={processForm.process_name} onChange={(e) => setProcessForm({ ...processForm, process_name: e.target.value })} placeholder="Inbound / Outbound / Processing" required/></Field>
+            <Field label="Approved HHD quantity per shift"><input type="number" min="1" step="1" value={processForm.approved_hhd_quantity} onChange={(e) => setProcessForm({ ...processForm, approved_hhd_quantity: e.target.value })} required/></Field>
+            <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save process ceiling</Button></div>
           </form>
-          {selectedEmployee && <div className="ol-form-note">Selected: {selectedEmployee.employee_name} · {selectedEmployee.designation} · {selectedEmployee.site_code}. The Allocator authorizes quantity; the Asset Manager controls physical IMEI scanning and release.</div>}
-        </Panel>}
+          <div className="ol-form-note">Each shift can distribute up to this process quantity among multiple Custodians. Shift A and Shift B each have their own independent ceiling.</div>
+        </Panel> : null}
 
-        {can('distribution', 'assign_device') && <Panel title="Map physical HHD to virtual custodian responsibility" subtitle="Asset Manager scans the HHD Serial / IMEI. The physical device remains in Operations inventory.">
-          <form className="ol-form-grid" onSubmit={scanAssign}>
-            <Field label="Custodian allocation"><select value={scanForm.allocation_id || activeAllocation?.id || ''} onChange={(e) => setScanForm({ ...scanForm, allocation_id: e.target.value })} required><option value="">Select active custodian allocation</option>{allocations.filter((a) => a.status === 'active').map((a) => <option key={a.id} value={a.id}>{a.employee_name} · {a.employee_id} · {a.process} · {a.collected_quantity}/{a.authorized_quantity}</option>)}</select></Field>
-            <Field label="Scan HHD IMEI / Serial"><ScanInput value={scanForm.scan_value} onChange={(value) => setScanForm((x) => ({ ...x, scan_value: value }))} placeholder="Scan Operations-stock HHD" required/></Field>
-            <div className="ol-form-actions"><Button type="submit" disabled={busy || !scanForm.scan_value.trim() || !(scanForm.allocation_id || activeAllocation?.id)}><ScanLine size={16}/> Map to custodian</Button></div>
+        {can('distribution', 'create') || can('distribution', 'update') ? <Panel title="Recurring process / shift template" subtitle="Create a recurring Custodian roster. Template changes apply to future daily runs; existing generated runs remain unchanged.">
+          <form className="ol-form-grid" onSubmit={saveShiftTemplate}>
+            <Field label="Process"><select value={templateForm.process_id} onChange={(e) => setTemplateForm({ ...templateForm, process_id: e.target.value })} required><option value="">Select process</option>{processMaster.map((p) => <option key={p.id} value={p.id}>{p.process_name} · Cap {p.approved_hhd_quantity}/shift</option>)}</select></Field>
+            <Field label="Shift"><select value={templateForm.shift_code} onChange={(e) => setTemplateForm({ ...templateForm, shift_code: e.target.value })}>{['A','B','C'].map((v) => <option key={v} value={v}>Shift {v}</option>)}</select></Field>
+            <Field label="Effective from"><input type="date" value={templateForm.effective_from} onChange={(e) => setTemplateForm({ ...templateForm, effective_from: e.target.value })} required/></Field>
+            <Field label="Effective until (optional)"><input type="date" value={templateForm.effective_to} onChange={(e) => setTemplateForm({ ...templateForm, effective_to: e.target.value })}/></Field>
+            <Field label="Custodian"><select value={templateMember.employee_id} onChange={(e) => setTemplateMember({ ...templateMember, employee_id: e.target.value })}><option value="">Select on-roll Custodian</option>{allocatableEmployees.map((employee) => <option key={employee.employee_id} value={employee.employee_id}>{employee.employee_name} · {employee.employee_id}</option>)}</select></Field>
+            <Field label="Custodian quantity"><input type="number" min="1" step="1" value={templateMember.authorized_quantity} onChange={(e) => setTemplateMember({ ...templateMember, authorized_quantity: e.target.value })}/></Field>
+            <div className="ol-form-actions"><Button type="button" tone="secondary" onClick={addTemplateCustodian} disabled={!templateMember.employee_id}>Add Custodian to template</Button></div>
           </form>
-          <div className="ol-form-note">Only Good + Working, unheld and Available Operations stock can be mapped. This creates virtual accountability and does not transfer physical stock to the Custodian.</div>
+          <div className="ol-simple-table"><table><thead><tr><th>Custodian</th><th>Employee ID</th><th>HHD quantity</th><th>Action</th></tr></thead><tbody>{templateForm.custodians.map((c) => {
+            const employee = allocatableEmployees.find((x) => x.employee_id === c.employee_id);
+            return <tr key={c.employee_id}><td>{employee?.employee_name || c.employee_id}</td><td>{c.employee_id}</td><td>{c.authorized_quantity}</td><td><Button tone="danger" onClick={() => setTemplateForm((current) => ({ ...current, custodians: current.custodians.filter((x) => x.employee_id !== c.employee_id) }))}>Remove</Button></td></tr>;
+          })}</tbody></table>{!templateForm.custodians.length && <Empty title="No Custodians added" detail="Add one or more Custodians. Their total must not exceed the process ceiling."/>}</div>
+          <div className="ol-form-actions"><Button onClick={saveShiftTemplate} disabled={busy || !templateForm.process_id || !templateForm.custodians.length}>Save recurring template</Button><Button tone="secondary" onClick={() => setTemplateForm({ template_id: '', process_id: '', shift_code: 'A', effective_from: workDate, effective_to: '', working_days: [0,1,2,3,4,5,6], custodians: [] })}>Clear form</Button></div>
+          <div className="ol-form-note">Current selected weekly schedule defaults to all seven days. A saved template's process quantity is checked by the backend before it can be used.</div>
+        </Panel> : null}
+
+        {(can('distribution', 'view') || can('employee_collection', 'view')) && <Panel title="Daily process / shift allocations" subtitle="Daily allocation snapshot generated from recurring templates. Allocator can change each Custodian's quantity within the process cap.">
+          <div className="ol-condition-toolbar">
+            <Field label="Work date"><input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)}/></Field>
+            <Button tone="secondary" onClick={() => loadSiteData(site)} disabled={busy}>Generate / refresh shift runs</Button>
+          </div>
+          <div className="ol-simple-table"><table><thead><tr><th>Process</th><th>Shift</th><th>Custodian</th><th>Authorized</th><th>Collected</th><th>Pending</th><th>Process cap</th>{can('distribution','update') && <th>Update</th>}</tr></thead><tbody>{shiftAllocations.map((a) => <tr key={a.id}>
+            <td>{a.process}</td><td>{a.shift_code}</td><td><strong>{a.employee_name}</strong><small>{a.employee_id}</small></td>
+            <td>{can('distribution','update') ? <input type="number" min="1" step="1" style={{maxWidth:78}} value={allocationEdits[a.id] ?? a.authorized_quantity} onChange={(e) => setAllocationEdits((current) => ({ ...current, [a.id]: e.target.value }))}/> : a.authorized_quantity}</td>
+            <td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td><td>{a.process_cap}</td>
+            {can('distribution','update') && <td><div className="ol-actions-inline"><input aria-label="Reason for quantity change" placeholder="Reason" style={{maxWidth:140}} value={allocationReasons[a.id] || ''} onChange={(e) => setAllocationReasons((current) => ({ ...current, [a.id]: e.target.value }))}/><Button onClick={() => saveShiftQuantity(a)} disabled={busy}>Save</Button></div></td>}
+          </tr>)}</tbody></table>{!shiftAllocations.length && <Empty title="No shift allocations" detail="Save recurring templates and generate the shift run for this work date."/>}</div>
         </Panel>}
 
-        {(can('distribution', 'view') || can('employee_collection', 'view')) && <Panel title="Custodian quantity register" subtitle="Cumulative authorized quantity, virtual HHD mappings and remaining quantity.">
-          <div className="ol-toolbar"><Search size={16}/><input placeholder="Search custodian, ID or process" value={search} onChange={(e) => setSearch(e.target.value)}/></div>
-          <div className="ol-simple-table"><table><thead><tr><th>Custodian</th><th>Employee ID</th><th>Designation</th><th>Process</th><th>Authorized</th><th>Mapped</th><th>Pending mapping</th></tr></thead><tbody>{filteredAllocations.map((a) => <tr key={a.id}><td><strong>{a.employee_name}</strong></td><td className="ol-mono">{a.employee_id}</td><td>{a.designation}</td><td>{a.process}</td><td>{a.authorized_quantity}</td><td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td></tr>)}</tbody></table>{!filteredAllocations.length && <Empty title="No allocations" detail="No quantity entitlements match this site or search."/>}</div>
+        {can('distribution','view') && <Panel title="Recurring template register" subtitle="Process and shift rosters that will be copied into future daily runs.">
+          <div className="ol-simple-table"><table><thead><tr><th>Process</th><th>Shift</th><th>Custodians</th><th>Template quantity</th><th>Effective from</th><th>Effective until</th><th>Action</th></tr></thead><tbody>{shiftTemplates.map((t) => <tr key={t.id}>
+            <td>{t.process_name}<small>Cap {t.approved_hhd_quantity} per shift</small></td><td>{t.shift_code}</td><td>{t.custodians.map((c) => c.employee_name).join(', ')}</td><td>{t.custodians.reduce((sum,c) => sum + Number(c.authorized_quantity || 0),0)}</td><td>{t.effective_from}</td><td>{t.effective_to || 'No end date'}</td><td><Button tone="secondary" onClick={() => editShiftTemplate(t)}>Edit</Button></td>
+          </tr>)}</tbody></table>{!shiftTemplates.length && <Empty title="No recurring templates" detail="Create a process / shift template to establish the regular Custodian roster."/>}</div>
         </Panel>}
 
-        {(can('distribution', 'view') || can('employee_collection', 'view')) && <Panel title="Active virtual custodian assignments" subtitle="Physical stock stays in Operations. HOTO changes the current shift holder without changing the primary virtual custodian.">
-          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial / IMEI</th><th>Custodian</th><th>Process</th><th>Physical stock</th><th>Current deployed holder</th><th>Condition</th>{can('distribution', 'receive_return') && <th>Action</th>}</tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}><td className="ol-mono">{d.device_serial}<small>{d.imei || '—'}</small></td><td><strong>{d.employee_name}</strong><small>{d.employee_id}</small></td><td>{d.process}</td><td><Pill tone={d.owner_department === 'operations' && d.stock_state === 'available' ? 'success' : 'warning'}>{human(d.owner_department)} · {human(d.stock_state)}</Pill></td><td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id}</Pill> : 'Operations Inventory'}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td>{can('distribution', 'receive_return') && <td><Button tone="secondary" onClick={() => returnDevice(d.device_serial)} disabled={d.current_holder_type === 'offroll'}>Release virtual link</Button></td>}</tr>)}</tbody></table>{!custodianAssignments.length && <Empty title="No active virtual assignments" detail="HHDs mapped by the Asset Manager will appear here."/>}</div>
+        {(can('distribution','view') || can('inventory','view')) && <Panel title="Custodian HHD custody register" subtitle="Each physical HHD is linked to the Custodian who collected it. HOTO records show the temporary GC/TL holder.">
+          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial / IMEI</th><th>Custodian</th><th>Process</th><th>Physical department</th><th>Current holder</th><th>Condition</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
+            <td className="ol-mono">{d.device_serial}<small>{d.imei || '—'}</small></td>
+            <td><strong>{d.employee_name}</strong><small>{d.employee_id}</small></td><td>{d.process}</td>
+            <td><Pill tone={d.owner_department === 'operations' ? 'info' : 'warning'}>{human(d.owner_department)} · {human(d.stock_state)}</Pill></td>
+            <td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id} · GC/TL</Pill> : d.current_holder_type === 'onroll' ? `${d.current_holder_name || d.current_holder_employee_id} · Custodian` : 'IT / Operations stock'}</td>
+            <td>{human(d.physical_condition)} / {human(d.functional_condition)}</td>
+          </tr>)}</tbody></table>{!custodianAssignments.length && <Empty title="No collected HHDs" detail="Custodian collections and HOTO movements will appear here."/>}</div>
         </Panel>}
       </>}
 
-      {page === 'my-devices' && <Panel title="My virtual custodian responsibilities" subtitle={`Signed in as ${profile?.full_name} · You are accountable for the HHDs mapped to your Employee ID. Physical custody and distribution remain with the Asset Manager / Operations.`}>
-        <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Device</th><th>Physical owner</th><th>Current shift holder</th><th>Stock state</th><th>Condition</th><th>Mapped on</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{d.make} {d.model}</td><td>{human(d.owner_department)}</td><td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id}</Pill> : 'Operations Inventory'}</td><td><Pill tone={d.stock_state === 'available' ? 'success' : d.stock_state === 'assigned' ? 'info' : 'warning'}>{human(d.stock_state)}</Pill></td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td><td>{when(d.assigned_at)}</td></tr>)}</tbody></table>{!custodianAssignments.length && <Empty title="No virtual responsibilities" detail="The Asset Manager will map HHD Serial / IMEI numbers against your custodian allocation."/>}</div>
-      </Panel>}
+      {page === 'my-devices' && <>
+        <Panel title="Collect HHD against my shift allocation" subtitle={`Signed in as ${profile?.full_name} · Device collection is performed under your own authenticated Employee ID.`}>
+          <div className="ol-form-grid">
+            <Field label="Work date"><input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)}/></Field>
+            <Field label="Process / shift allocation"><select value={custodianScanForm.allocation_id} onChange={(e) => setCustodianScanForm({ ...custodianScanForm, allocation_id: e.target.value })} required><option value="">Select your active allocation</option>{shiftAllocations.filter((a) => a.status === 'active').map((a) => <option key={a.id} value={a.id}>{a.process} · Shift {a.shift_code} · {a.collected_quantity}/{a.authorized_quantity}</option>)}</select></Field>
+            <Field label="Scan HHD Serial / IMEI"><ScanInput key={custodianCameraKey} autoCamera value={custodianScanForm.scan_value} onChange={(value) => setCustodianScanForm((current) => ({ ...current, scan_value: value }))} placeholder="Scan HHD barcode or enter Serial / IMEI" required/></Field>
+            <div className="ol-form-actions"><Button onClick={collectCustodianDevice} disabled={busy || !custodianScanForm.scan_value.trim() || !selectedCustodianAllocation}><ScanLine size={16}/> Collect scanned HHD</Button></div>
+          </div>
+          {selectedCustodianAllocation && <div className="ol-form-note">Selected: {selectedCustodianAllocation.process} · Shift {selectedCustodianAllocation.shift_code} · Authorized {selectedCustodianAllocation.authorized_quantity} · Collected {selectedCustodianAllocation.collected_quantity} · Pending {selectedCustodianAllocation.pending_quantity}. The backend validates the signed-in Employee ID and site.</div>}
+        </Panel>
+        <Panel title="My collected HHDs" subtitle="These are physical devices collected against your own Custodian account. GC/TL temporary holders remain linked to the same Custodian allocation.">
+          <div className="ol-simple-table"><table><thead><tr><th>Asset Serial</th><th>IMEI</th><th>Device</th><th>Current physical holder</th><th>Condition</th><th>Stock state</th><th>Collected</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
+            <td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{d.make} {d.model}</td>
+            <td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">{d.current_holder_name || d.current_holder_employee_id} · GC/TL</Pill> : d.current_holder_employee_id || profile?.employee_id}</td>
+            <td>{human(d.physical_condition)} / {human(d.functional_condition)}</td><td>{human(d.stock_state)}</td><td>{when(d.assigned_at)}</td>
+          </tr>)}</tbody></table>{!custodianAssignments.length && <Empty title="No HHDs collected" detail="Scan a device against an active process / shift allocation to begin."/>}</div>
+        </Panel>
+      </>}
 
       {page === 'hoto' && <HotoWizard site={site} onComplete={() => loadSiteData(site)} />}
 
