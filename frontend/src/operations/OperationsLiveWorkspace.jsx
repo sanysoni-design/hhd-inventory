@@ -148,6 +148,8 @@ export default function OperationsLiveWorkspace() {
   const [stoRows, setStoRows] = useState([]);
   const [stoScans, setStoScans] = useState([]);
   const [stoForm, setStoForm] = useState({ to_site_code: '', to_department: 'it', scan_value: '', notes: '' });
+  const [itReleaseScans, setItReleaseScans] = useState([]);
+  const [itReleaseForm, setItReleaseForm] = useState({ scan_value: '', notes: '' });
   const [stoReceiveForm, setStoReceiveForm] = useState({ sto_id: '', scan_value: '', department: 'operations', notes: '' });
   const [editingUser, setEditingUser] = useState(null);
   const [editUserForm, setEditUserForm] = useState({ user_id: '', full_name: '', email: '', login_id: '', employee_id: '', designation: '', process: '', password: '' });
@@ -704,6 +706,28 @@ export default function OperationsLiveWorkspace() {
     } catch (e2) { flash(e2.message || 'STO request could not be created.', 'error'); }
   };
 
+  const addItReleaseScan = (e) => {
+    e.preventDefault();
+    const scan = itReleaseForm.scan_value.trim();
+    if (!scan) return;
+    if (itReleaseScans.some((value) => value.toLowerCase() === scan.toLowerCase())) {
+      return flash('This HHD is already in the IT release scan list.', 'error');
+    }
+    setItReleaseScans((rows) => [...rows, scan]);
+    setItReleaseForm((current) => ({ ...current, scan_value: '' }));
+  };
+
+  const createItToOperationsSto = async () => {
+    if (!itReleaseScans.length) return flash('Scan at least one IT-held HHD before creating the internal STO.', 'error');
+    try {
+      const result = await operationsApi.createItToOperationsSto(site, itReleaseScans, itReleaseForm.notes);
+      flash(`${result.sto_number} created for IT → Operations. ${result.device_count} HHD(s) are approved for physical dispatch; dispatch and scan-receive are still required.`);
+      setItReleaseScans([]);
+      setItReleaseForm({ scan_value: '', notes: '' });
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'IT-to-Operations STO could not be created.', 'error'); }
+  };
+
   const approveStoRequest = async (row) => {
     const notes = window.prompt(`Approval remarks for ${row.sto_number} (optional):`, '') || '';
     try {
@@ -1079,7 +1103,24 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-note">For Site IT transfers, the Custodian responsible for all included devices or the site Allocator must approve. Request creation does not dispatch or change stock custody.</div>
         </Panel>}
 
-        {can('sto', 'receive') && <Panel title="Receive HHD against an approved STO" subtitle="Site IT receives only dispatched devices. The receiving department is fixed in the approved STO.">
+        {can('sto', 'create') && <Panel title="Release IT stock back to Operations" subtitle="After shift-end takeover, IT-held HHDs must be scanned into a same-site STO. Asset Manager dispatches them and the receiver scans each HHD into Operations stock for the next shift.">
+          <form className="ol-form-grid" onSubmit={addItReleaseScan}>
+            <Field label="Source site"><input value={site} disabled/></Field>
+            <Field label="Destination"><input value="Same site · Operations inventory" disabled/></Field>
+            <Field label="Scan IT-held HHD Serial / IMEI"><ScanInput value={itReleaseForm.scan_value} onChange={(value) => setItReleaseForm((current) => ({ ...current, scan_value: value }))} placeholder="Scan available IT stock HHD" required/></Field>
+            <Field label="Release remarks"><input value={itReleaseForm.notes} onChange={(e) => setItReleaseForm({ ...itReleaseForm, notes: e.target.value })} placeholder="Shift replenishment / issue reference"/></Field>
+            <div className="ol-form-actions"><Button type="submit" tone="secondary" disabled={busy || !itReleaseForm.scan_value.trim()}>Add IT-held HHD</Button></div>
+          </form>
+          <div className="ol-sto-scan-list">
+            <div className="ol-sto-scan-heading"><strong>IT devices for release</strong><Pill tone="info">{itReleaseScans.length} HHD(s)</Pill></div>
+            {itReleaseScans.map((scan, index) => <div className="ol-sto-scan-item" key={`${scan}:${index}`}><span>{index + 1}. {scan}</span><button type="button" onClick={() => setItReleaseScans((rows) => rows.filter((_, i) => i !== index))}>Remove</button></div>)}
+            {!itReleaseScans.length && <small>Only Good + Working, unheld IT stock can be released back to Operations.</small>}
+          </div>
+          <div className="ol-form-actions"><Button onClick={createItToOperationsSto} disabled={busy || !itReleaseScans.length}>Create IT → Operations STO {itReleaseScans.length ? `(${itReleaseScans.length})` : ''}</Button></div>
+          <div className="ol-form-note">This internal same-site STO is approved for dispatch at creation, but stock remains in IT until Asset Manager dispatches it and an authorized receiver scans each HHD into Operations.</div>
+        </Panel>}
+
+        {can('sto', 'receive') && <Panel title="Receive dispatched HHD against an STO" subtitle="The receiving operator scans each dispatched device into the destination department fixed by the STO.">
           <form className="ol-form-grid" onSubmit={receiveStoDevice}>
             <Field label="Incoming STO"><select value={stoReceiveForm.sto_id} onChange={(e) => setStoReceiveForm({ ...stoReceiveForm, sto_id: e.target.value })} required><option value="">Select open incoming STO</option>{stoRows.filter((r) => r.to_site_code === site && ['dispatched','partially_received'].includes(r.status)).map((r) => <option key={r.id} value={r.id}>{r.sto_number} · {r.received_count}/{r.device_count} received · {human(r.to_department)}</option>)}</select></Field>
             <Field label="Scan received HHD Serial / IMEI"><ScanInput value={stoReceiveForm.scan_value} onChange={(value) => setStoReceiveForm((x) => ({ ...x, scan_value: value }))} required placeholder="Scan physical HHD barcode"/></Field>
