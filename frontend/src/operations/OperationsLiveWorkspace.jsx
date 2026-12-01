@@ -288,6 +288,11 @@ export default function OperationsLiveWorkspace() {
         const daily = await safe(() => operationsApi.listProcessShiftAllocations(siteCode, workDate), []);
         const rows = Array.isArray(daily) ? daily : [];
         setShiftAllocations(rows);
+        const runIds = [...new Set(rows.map((row) => row.process_shift_run_id).filter(Boolean))];
+        setDailyCustodianForm((current) => ({
+          ...current,
+          run_id: runIds.includes(current.run_id) ? current.run_id : (runIds[0] || ''),
+        }));
         setCustodianScanForm((current) => ({
           ...current,
           allocation_id: rows.some((row) => row.id === current.allocation_id)
@@ -928,7 +933,7 @@ export default function OperationsLiveWorkspace() {
       </>}
 
       {page === 'my-devices' && <>
-        <Panel title="Collect HHD against my shift allocation" subtitle={`Signed in as ${profile?.full_name} · Device collection is performed under your own authenticated Employee ID.`}>
+        {can('employee_collection','scan_assign') && <Panel title="Collect HHD against my shift allocation" subtitle={`Signed in as ${profile?.full_name} · Device collection is performed under your own authenticated Employee ID.`}>
           <div className="ol-form-grid">
             <Field label="Work date"><input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)}/></Field>
             <Field label="Process / shift allocation"><select value={custodianScanForm.allocation_id} onChange={(e) => setCustodianScanForm({ ...custodianScanForm, allocation_id: e.target.value })} required><option value="">Select your active allocation</option>{shiftAllocations.filter((a) => a.status === 'active').map((a) => <option key={a.id} value={a.id}>{a.process} · Shift {a.shift_code} · {a.collected_quantity}/{a.authorized_quantity}</option>)}</select></Field>
@@ -936,7 +941,7 @@ export default function OperationsLiveWorkspace() {
             <div className="ol-form-actions"><Button onClick={collectCustodianDevice} disabled={busy || !custodianScanForm.scan_value.trim() || !selectedCustodianAllocation}><ScanLine size={16}/> Collect scanned HHD</Button></div>
           </div>
           {selectedCustodianAllocation && <div className="ol-form-note">Selected: {selectedCustodianAllocation.process} · Shift {selectedCustodianAllocation.shift_code} · Authorized {selectedCustodianAllocation.authorized_quantity} · Collected {selectedCustodianAllocation.collected_quantity} · Pending {selectedCustodianAllocation.pending_quantity}. The backend validates the signed-in Employee ID and site.</div>}
-        </Panel>
+        </Panel>}
         <Panel title="My collected HHDs" subtitle="These are physical devices collected against your own Custodian account. GC/TL temporary holders remain linked to the same Custodian allocation.">
           <div className="ol-simple-table"><table><thead><tr><th>Asset Serial</th><th>IMEI</th><th>Device</th><th>Process</th><th>Shift</th><th>Work date</th><th>Current physical holder</th><th>Condition</th><th>Stock state</th><th>Collected</th></tr></thead><tbody>{custodianAssignments.map((d) => <tr key={d.assignment_id}>
             <td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{d.make} {d.model}</td>
