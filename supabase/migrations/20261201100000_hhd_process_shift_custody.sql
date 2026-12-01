@@ -1492,10 +1492,10 @@ begin
     upper(substr(replace(gen_random_uuid()::text,'-',''),1,6));
   insert into public.sto_headers(
     sto_number,from_site_code,to_site_code,from_department,to_department,status,
-    approval_required,notes,created_by,approved_by,approved_at
+    approval_required,notes,created_by
   ) values(
     v_sto_number,p_site_code,p_site_code,'it','operations','approved',
-    false,nullif(trim(p_notes),''),v_actor,v_actor,now()
+    false,nullif(trim(p_notes),''),v_actor
   ) returning id into v_sto_id;
 
   foreach v_scan in array p_scans loop
