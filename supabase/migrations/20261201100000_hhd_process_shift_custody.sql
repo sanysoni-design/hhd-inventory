@@ -986,6 +986,30 @@ begin
 end;
 $$;
 
+create or replace function public.hhd_complete_hoto_batch(p_batch_id uuid)
+returns jsonb language plpgsql security definer
+set search_path=public,auth,pg_temp as $$
+declare v_actor uuid:=auth.uid(); v_batch public.hoto_batches%rowtype; v_count integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_batch from public.hoto_batches
+   where id=p_batch_id and performed_by=v_actor and status='open' for update;
+  if not found then raise exception 'Open HOTO batch not found for this operator'; end if;
+  select count(*)::integer into v_count from public.hoto_transactions where batch_id=p_batch_id;
+  update public.hoto_batches set status='completed',completed_at=now()
+   where id=p_batch_id returning * into v_batch;
+  insert into public.admin_audit_events(actor_user_id,action_code,entity_type,entity_id,site_code,after_data,reason)
+  values(v_actor,'hoto.batch_completed','hoto_batch',p_batch_id::text,v_batch.site_code,
+    jsonb_build_object('process',v_batch.process_name,'shift_code',v_batch.shift_code,
+      'shift_date',v_batch.shift_date,'worker_id',v_batch.worker_id,'device_count',v_count),
+    'Operator completed the HOTO batch');
+  return jsonb_build_object('batch_id',p_batch_id,'status','completed','device_count',v_count);
+end; $$;
+
+revoke all on function public.hhd_complete_hoto_batch(uuid) from public,anon;
+grant execute on function public.hhd_complete_hoto_batch(uuid) to authenticated;
+
+
 revoke all on function public.hhd_list_process_master(text) from public,anon;
 revoke all on function public.hhd_upsert_process_master(text,text,integer,boolean,uuid) from public,anon;
 revoke all on function public.hhd_save_process_shift_template(text,uuid,text,date,date,smallint[],jsonb,uuid) from public,anon;
