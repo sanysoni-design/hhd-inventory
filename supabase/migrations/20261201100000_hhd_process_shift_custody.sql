@@ -1605,8 +1605,12 @@ begin
       notes,performed_by,metadata
     ) values(
       v_line.device_serial,v_line.imei_number,'sto_dispatched',v_header.from_department,'in_transit',
-      case when v_assignment.id is not null then 'virtual_custodian' else 'operations_inventory' end,
-      case when v_assignment.id is not null then v_assignment.employee_id else v_header.from_site_code end,
+      case when v_assignment.id is not null then 'virtual_custodian'
+           when v_header.from_department='it' then 'it'
+           else 'operations_inventory' end,
+      case when v_assignment.id is not null then v_assignment.employee_id
+           when v_header.from_department='it' then null
+           else v_header.from_site_code end,
       'in_transit',v_header.sto_number,v_header.from_site_code,'sto',p_sto_id::text,
       v_pos.physical_condition,v_pos.functional_condition,
       coalesce(nullif(trim(p_notes),''),v_header.notes),v_actor,
