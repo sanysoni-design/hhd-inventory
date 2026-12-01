@@ -387,7 +387,7 @@ returns jsonb language plpgsql security definer
 set search_path=public,auth,pg_temp as $$
 declare
   v_actor uuid:=auth.uid(); t record; v_run_id uuid; v_created integer:=0; v_alloc integer:=0;
-  v_cap integer; v_total integer; v_dow smallint; v_inserted integer;
+  v_cap integer; v_total integer; v_dow smallint; v_inserted integer; v_is_new_run boolean;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
   if not public.hhd_has_permission('distribution','view',p_site_code) then
@@ -417,35 +417,44 @@ begin
       t.approved_hhd_quantity,v_actor)
     on conflict(template_id,work_date) do nothing
     returning id into v_run_id;
-    if v_run_id is null then
+    v_is_new_run := v_run_id is not null;
+    if v_is_new_run then
+      v_created:=v_created+1;
+    else
       select id into v_run_id from public.process_shift_runs
        where template_id=t.template_id and work_date=p_work_date for update;
-    else v_created:=v_created+1; end if;
+    end if;
     if exists(select 1 from public.process_shift_runs where id=v_run_id and process_cap<>t.approved_hhd_quantity) then
       -- Existing daily runs retain their original process-cap snapshot.
       null;
     end if;
-    insert into public.allocation_entitlements(
-      site_code,employee_id,process,designation_snapshot,authorized_quantity,status,
-      reason,created_by,updated_by,process_shift_run_id,work_date,shift_code
-    )
-    select p_site_code,c.employee_id,t.process_name,e.designation,c.authorized_quantity,'active',
-      'Generated from recurring process-shift template',v_actor,v_actor,v_run_id,p_work_date,t.shift_code
-    from public.process_shift_template_custodians c
-    join public.onroll_employee_master e on e.employee_id=c.employee_id
-      and e.site_code=p_site_code and e.employment_status='active'
-    where c.template_id=t.template_id
-      and not exists(select 1 from public.allocation_entitlements a
-        where a.process_shift_run_id=v_run_id and a.employee_id=c.employee_id and a.status='active');
-    get diagnostics v_inserted = row_count;
-    v_alloc := v_alloc + v_inserted;
-    insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
-      collected_quantity_at_event,reason,performed_by,metadata)
-    select a.id,'shift_template_generated',null,a.authorized_quantity,0,
-      'Daily shift allocation generated from template',v_actor,
-      jsonb_build_object('process_shift_run_id',v_run_id,'work_date',p_work_date,'shift_code',t.shift_code)
-    from public.allocation_entitlements a
-    where a.process_shift_run_id=v_run_id and a.created_by=v_actor and a.created_at>=now()-interval '2 seconds';
+    if v_is_new_run then
+      insert into public.allocation_entitlements(
+        site_code,employee_id,process,designation_snapshot,authorized_quantity,status,
+        reason,created_by,updated_by,process_shift_run_id,work_date,shift_code
+      )
+      select p_site_code,c.employee_id,t.process_name,e.designation,c.authorized_quantity,'active',
+        'Generated from recurring process-shift template',v_actor,v_actor,v_run_id,p_work_date,t.shift_code
+      from public.process_shift_template_custodians c
+      join public.onroll_employee_master e on e.employee_id=c.employee_id
+        and e.site_code=p_site_code and e.employment_status='active'
+      where c.template_id=t.template_id
+        and exists(select 1 from public.user_role_assignments ura
+          where ura.user_id=e.linked_user_id and ura.role_code='assigned_employee'
+            and ura.site_code=p_site_code and ura.is_active and ura.valid_from<=now()
+            and (ura.valid_until is null or ura.valid_until>now()));
+      get diagnostics v_inserted = row_count;
+      v_alloc := v_alloc + v_inserted;
+      insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
+        collected_quantity_at_event,reason,performed_by,metadata)
+      select a.id,'shift_template_generated',null,a.authorized_quantity,0,
+        'Daily shift allocation generated from template',v_actor,
+        jsonb_build_object('process_shift_run_id',v_run_id,'work_date',p_work_date,'shift_code',t.shift_code)
+      from public.allocation_entitlements a
+      where a.process_shift_run_id=v_run_id and a.created_by=v_actor
+        and not exists(select 1 from public.allocation_events ev
+          where ev.allocation_id=a.id and ev.event_type='shift_template_generated');
+    end if;
   end loop;
   return jsonb_build_object('work_date',p_work_date,'runs_created',v_created,'allocations_added',v_alloc);
 end; $$;
@@ -1197,7 +1206,7 @@ create or replace function public.hhd_cancel_process_shift_custodian(
   p_allocation_id uuid,p_reason text
 ) returns jsonb language plpgsql security definer
 set search_path=public,auth,pg_temp as $$
-declare v_actor uuid:=auth.uid(); v_alloc public.allocation_entitlements%rowtype; v_count integer;
+declare v_actor uuid:=auth.uid(); v_alloc public.allocation_entitlements%rowtype; v_count integer; v_run_count integer;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
   select * into v_alloc from public.allocation_entitlements
@@ -1210,6 +1219,9 @@ begin
   select count(*)::integer into v_count from public.device_assignments
    where allocation_id=v_alloc.id and status='active';
   if v_count>0 then raise exception 'Cannot remove this Custodian while % HHD(s) remain actively collected',v_count; end if;
+  select count(*)::integer into v_run_count from public.allocation_entitlements
+   where process_shift_run_id=v_alloc.process_shift_run_id and status='active';
+  if v_run_count<=1 then raise exception 'At least one Custodian must remain on the daily shift roster. Reassign the final Custodian instead of removing the last allocation.'; end if;
   update public.allocation_entitlements set status='cancelled',reason=trim(p_reason),
     updated_by=v_actor,updated_at=now(),version=version+1 where id=v_alloc.id;
   insert into public.allocation_events(allocation_id,event_type,old_quantity,new_quantity,
