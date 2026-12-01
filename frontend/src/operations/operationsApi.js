@@ -397,6 +397,21 @@ export const operationsApi = {
   updateProcessShiftAllocation: (allocationId, quantity, reason) => rpc('hhd_update_process_shift_allocation', {
     p_allocation_id: allocationId, p_authorized_quantity: Number(quantity), p_reason: reason,
   }),
+  addProcessShiftCustodian: (row) => rpc('hhd_add_process_shift_custodian', {
+    p_process_shift_run_id: row.process_shift_run_id,
+    p_employee_id: row.employee_id,
+    p_authorized_quantity: Number(row.authorized_quantity),
+    p_reason: row.reason,
+  }),
+  reassignProcessShiftCustodian: (row) => rpc('hhd_reassign_process_shift_custodian', {
+    p_allocation_id: row.allocation_id,
+    p_new_employee_id: row.new_employee_id,
+    p_authorized_quantity: Number(row.authorized_quantity),
+    p_reason: row.reason,
+  }),
+  cancelProcessShiftCustodian: (allocationId, reason) => rpc('hhd_cancel_process_shift_custodian', {
+    p_allocation_id: allocationId, p_reason: reason,
+  }),
   collectCustodianDevice: (row) => rpc('hhd_custodian_collect_device', {
     p_site_code: row.site_code, p_allocation_id: row.allocation_id,
     p_work_date: row.work_date, p_scan_value: row.scan_value,
