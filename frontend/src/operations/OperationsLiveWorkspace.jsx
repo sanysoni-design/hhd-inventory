@@ -133,6 +133,7 @@ export default function OperationsLiveWorkspace() {
   const [workspace, setWorkspace] = useState(null);
   const [allocations, setAllocations] = useState([]);
   const [employees, setEmployees] = useState([]);
+  const [custodianOptions, setCustodianOptions] = useState([]);
   const [offrollWorkers, setOffrollWorkers] = useState([]);
   const [custodianAssignments, setCustodianAssignments] = useState([]);
   const [conditionDashboard, setConditionDashboard] = useState(null);
@@ -198,7 +199,7 @@ export default function OperationsLiveWorkspace() {
   const isAdmin = currentRoles.some((r) => r.role_code === 'admin');
   const siteOptions = sites.map((s) => s.site_code);
   const selectedEmployee = employees.find((e) => e.employee_id === allocationForm.employee_id);
-  const allocatableEmployees = employees.filter((e) => ['lead','srlead','seniorlead','am'].includes(String(e.designation || '').toLowerCase().replace(/[^a-z]/g, '')));
+  const allocatableEmployees = custodianOptions;
   const activeAllocation = allocations.find((a) => a.id === scanForm.allocation_id) || allocations.find((a) => a.status === 'active');
   const selectedProcess = processMaster.find((p) => p.id === processForm.process_id);
   const selectedCustodianAllocation = shiftAllocations.find((a) => a.id === custodianScanForm.allocation_id)
@@ -271,6 +272,10 @@ export default function OperationsLiveWorkspace() {
         const emp = await safe(() => operationsApi.listAllocatableEmployees(siteCode), []);
         setEmployees(Array.isArray(emp) ? emp : []);
       } else setEmployees([]);
+      if (can('distribution', 'view')) {
+        const custodianRows = await safe(() => operationsApi.listAllocatableEmployees(siteCode), []);
+        setCustodianOptions(Array.isArray(custodianRows) ? custodianRows : []);
+      } else setCustodianOptions([]);
 
       await safe(() => operationsApi.generateProcessShiftRuns(siteCode, workDate), null);
       const processRows = await safe(() => operationsApi.listProcessMaster(siteCode), []);
