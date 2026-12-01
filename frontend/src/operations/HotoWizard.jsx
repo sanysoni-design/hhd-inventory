@@ -371,6 +371,8 @@ export default function HotoWizard({ site, onComplete }) {
   const beginSwapFromHandover = async () => {
     setBusy(true);
     try {
+      if (batchId) await operationsApi.completeHotoBatch(batchId);
+      setBatchId('');
       setFlow('swap');
       setToWorker(worker);
       await createBatch(worker, 'mid_shift_swap', Boolean(worker?.manual_override));
@@ -557,7 +559,7 @@ export default function HotoWizard({ site, onComplete }) {
 
       {screen === 'handover-device' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar"><button type="button" className="hw-back" onClick={() => finishBatch('handover-worker')}><ArrowLeft size={16}/>Change GC / TL</button><span className="hw-chip">{processName} · SHIFT {shift} · HANDOVER</span></div>
+        <div className="hw-step-toolbar"><span className="hw-chip">{processName} · SHIFT {shift} · HANDOVER</span><span className="hw-chip">{worker?.employee_id}</span></div>
         <div className="hw-eyebrow">STEP 2 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
         <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
@@ -576,7 +578,7 @@ export default function HotoWizard({ site, onComplete }) {
 
       {screen === 'device' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar"><button type="button" className="hw-back" onClick={() => finishBatch('process')}><ArrowLeft size={16}/>Finish current batch</button><span className="hw-chip">{processName} · SHIFT {shift} · {stepTitle}</span></div>
+        <div className="hw-step-toolbar"><span className="hw-chip">{processName} · SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">STEP 1 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
         <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
@@ -596,6 +598,10 @@ export default function HotoWizard({ site, onComplete }) {
         <div className="hw-step-toolbar">{backButton('device')}<span className="hw-chip">{processName} · SHIFT {shift} · MID-SHIFT SWAP</span></div>
         <div className="hw-eyebrow">STEP 2 · SELECT NEW HOLDER</div>
         <h1>Scan To GC / TL ID</h1>
+        <div className="hw-session-controls" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
+          <button type="button" className="hw-secondary" onClick={() => finishBatch('process-select')}>Change process</button>
+          <button type="button" className="hw-secondary" onClick={async () => { await finishBatch('shift'); setProcessName(''); }}>Change shift</button>
+        </div>
         <p className="hw-subtitle">The current holder is identified. Scan the receiving GC/TL once; the same batch can include more HHDs.</p>
         <div className="hw-card">
           {deviceSummary}
@@ -607,7 +613,7 @@ export default function HotoWizard({ site, onComplete }) {
 
       {screen === 'condition' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : flow === 'takeover' ? 'device' : 'swap-worker')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
+        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : flow === 'takeover' ? 'device' : 'swap-worker')}<span className="hw-chip">{processName} · SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">FINAL STEP · DEVICE CONDITION</div>
         <h1>{flow === 'handover' ? 'Confirm handover condition' : flow === 'takeover' ? 'Confirm takeover condition' : 'Confirm swap condition'}</h1>
         <p className="hw-subtitle">Record the physical and functional condition before completing the transaction.</p>
