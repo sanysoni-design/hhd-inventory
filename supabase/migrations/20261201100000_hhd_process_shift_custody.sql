@@ -654,6 +654,166 @@ begin
   return v_rows;
 end; $$;
 
+create or replace function public.hhd_hoto_validate_worker(
+  p_employee_id text,p_site_code text,p_action text default 'handover'
+) returns jsonb
+language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_worker public.offroll_worker_master%rowtype;
+  v_permission text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_action not in ('handover','takeover','mid_shift_swap') then
+    raise exception 'Unsupported HOTO worker validation action';
+  end if;
+  v_permission:=case when p_action='takeover' then 'acknowledge'
+                     when p_action='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO worker validation is not permitted for this site';
+  end if;
+  if nullif(trim(p_employee_id),'') is null then
+    return jsonb_build_object('valid',false,'available',false,'reason','Enter or scan a GC / TL ID.');
+  end if;
+  select * into v_worker
+  from public.offroll_worker_master w
+  where upper(w.employee_id)=upper(trim(p_employee_id))
+    and w.site_code=p_site_code and w.employment_status='active'
+  order by w.last_synced_at desc limit 1;
+  if not found then
+    return jsonb_build_object('valid',false,'available',false,
+      'reason','GC / TL ID is not active in the HR master for this site.');
+  end if;
+  if v_worker.last_synced_at is null or v_worker.last_synced_at<now()-interval '26 hours' then
+    return jsonb_build_object('valid',false,'available',false,
+      'reason','HR worker master is stale. Synchronize HR data before HOTO.');
+  end if;
+  -- Multiple HHDs per GC/TL are allowed; each HHD remains independently guarded by its physical holder.
+  return jsonb_build_object('valid',true,'available',true,
+    'worker',jsonb_build_object('employee_id',v_worker.employee_id,
+      'employee_name',v_worker.employee_name,'worker_type',v_worker.worker_type,
+      'site_code',v_worker.site_code,'process',v_worker.process));
+end; $$;
+
+create or replace function public.hhd_hoto_resolve_device(
+  p_scan_value text,p_site_code text,p_action text
+) returns jsonb
+language plpgsql stable security definer
+set search_path=public,auth,pg_temp as $$
+declare
+  v_serial text; v_matches integer;
+  v_device public.devices%rowtype;
+  v_pos public.device_stock_positions%rowtype;
+  v_assignment public.device_assignments%rowtype;
+  v_holder_name text; v_holder_type text; v_worker_type text;
+  v_permission text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_action not in ('handover','takeover','mid_shift_swap') then
+    raise exception 'Unsupported HOTO action';
+  end if;
+  v_permission:=case when p_action='takeover' then 'acknowledge'
+                     when p_action='mid_shift_swap' then 'swap' else 'create' end;
+  if not public.hhd_has_permission('hoto',v_permission,p_site_code) then
+    raise exception 'Forbidden: HOTO action is not permitted for this site';
+  end if;
+  if nullif(trim(p_scan_value),'') is null then
+    return jsonb_build_object('valid',false,'reason','Scan or enter the HHD IMEI / barcode.');
+  end if;
+  select d."Serial" into v_serial from public.devices d
+   where upper(d."Serial")=upper(trim(p_scan_value)) limit 1;
+  if v_serial is null then
+    select count(*)::integer into v_matches from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_scan_value));
+    if v_matches<>1 then
+      return jsonb_build_object('valid',false,'reason',
+        case when v_matches=0 then 'HHD barcode was not found in the device master.'
+             else 'This IMEI matches more than one device. Scan the unique HHD Serial.' end);
+    end if;
+    select d."Serial" into v_serial from public.devices d
+     where upper(coalesce(d.imei_number,''))=upper(trim(p_scan_value)) limit 1;
+  end if;
+  select * into v_device from public.devices d where d."Serial"=v_serial;
+  select * into v_pos from public.device_stock_positions p where p.device_serial=v_serial;
+  if not found then return jsonb_build_object('valid',false,'reason','HHD has no reconciled stock position.'); end if;
+  if v_pos.site_code<>p_site_code then
+    return jsonb_build_object('valid',false,'reason','HHD is not registered at the selected site.');
+  end if;
+  select * into v_assignment from public.device_assignments da
+   where da.device_serial=v_serial and da.site_code=p_site_code and da.status='active'
+   order by da.assigned_at desc limit 1;
+  if not found then
+    return jsonb_build_object('valid',false,'reason','HHD has no active Custodian collection / accountability record.');
+  end if;
+  if v_pos.current_holder_type='offroll' then
+    select coalesce(w.employee_name,h.to_holder_name,v_pos.current_holder_employee_id),
+           coalesce(w.worker_type,h.offroll_worker_type)
+      into v_holder_name,v_worker_type
+      from (select 1) seed
+      left join public.offroll_worker_master w
+        on upper(w.employee_id)=upper(v_pos.current_holder_employee_id) and w.site_code=p_site_code
+      left join lateral (
+        select ht.to_holder_name,ht.offroll_worker_type from public.hoto_transactions ht
+        where ht.site_code=p_site_code and ht.device_serial=v_serial
+          and ht.to_holder_type='offroll' and upper(ht.to_holder_employee_id)=upper(v_pos.current_holder_employee_id)
+        order by ht.performed_at desc limit 1
+      ) h on true;
+    v_holder_type:='offroll';
+  elsif v_pos.current_holder_type='onroll' then
+    select e.employee_name into v_holder_name from public.onroll_employee_master e
+     where upper(e.employee_id)=upper(v_pos.current_holder_employee_id) limit 1;
+    v_holder_type:='onroll';
+  elsif v_pos.owner_department='it' and v_pos.stock_state='available' then
+    v_holder_name:='IT Department'; v_holder_type:='it';
+  else
+    v_holder_type:=coalesce(v_pos.current_holder_type,'unknown');
+    v_holder_name:=v_pos.current_holder_employee_id;
+  end if;
+
+  if p_action='handover' then
+    if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
+      return jsonb_build_object('valid',false,'reason','Damaged or non-working HHD cannot be handed to a GC / TL. Return it to IT for inspection.');
+    end if;
+    if v_pos.current_holder_type='offroll' then
+      return jsonb_build_object('valid',true,'requires_swap',true,
+        'device',jsonb_build_object('serial',v_serial,'imei',v_device.imei_number,
+          'make',v_device."Make",'model',v_device."Model",
+          'physical_condition',v_pos.physical_condition,'functional_condition',v_pos.functional_condition,
+          'primary_employee_id',v_assignment.employee_id),
+        'current_holder',jsonb_build_object('employee_id',v_pos.current_holder_employee_id,
+          'employee_name',v_holder_name,'worker_type',v_worker_type));
+    end if;
+    if not (v_pos.owner_department='operations' and v_pos.stock_state='assigned'
+       and v_pos.current_holder_type='onroll'
+       and v_pos.current_holder_employee_id=v_assignment.employee_id) then
+      return jsonb_build_object('valid',false,
+        'reason','HHD must first be collected by its linked Custodian using their own login before HOTO.');
+    end if;
+  elsif p_action='takeover' then
+    if v_pos.current_holder_type is distinct from 'offroll'
+       or v_pos.stock_state<>'assigned' or v_pos.owner_department<>'operations' then
+      return jsonb_build_object('valid',false,
+        'reason','This HHD is not currently held by a GC / TL. A takeover may already have been completed.');
+    end if;
+  elsif p_action='mid_shift_swap' then
+    if v_pos.current_holder_type is distinct from 'offroll'
+       or v_pos.stock_state<>'assigned' or v_pos.owner_department<>'operations' then
+      return jsonb_build_object('valid',false,'reason','Mid-shift swap requires an HHD currently held by a GC / TL.');
+    end if;
+    if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
+      return jsonb_build_object('valid',false,'reason','Damaged or non-working HHD cannot be transferred to another GC / TL.');
+    end if;
+  end if;
+  return jsonb_build_object('valid',true,'requires_swap',false,
+    'device',jsonb_build_object('serial',v_serial,'imei',v_device.imei_number,
+      'make',v_device."Make",'model',v_device."Model",
+      'physical_condition',v_pos.physical_condition,'functional_condition',v_pos.functional_condition,
+      'primary_employee_id',v_assignment.employee_id),
+    'current_holder',case when v_holder_type is null then null else
+      jsonb_build_object('holder_type',v_holder_type,'employee_id',v_pos.current_holder_employee_id,
+        'employee_name',coalesce(v_holder_name,v_pos.current_holder_employee_id),'worker_type',v_worker_type) end);
+end; $$;
+
 create or replace function public.hhd_create_hoto_batch(
   p_site_code text,p_process_name text,p_shift_code text,p_shift_date date,
   p_worker_id text,p_batch_type text,p_manual_override boolean default false,
@@ -781,8 +941,8 @@ begin
   end if;
   if p_batch_id is null then raise exception 'Create a HOTO batch before scanning HHDs'; end if;
   select * into v_batch from public.hoto_batches where id=p_batch_id and site_code=p_site_code for update;
-  if not found or v_batch.worker_id<>v_worker_id
-     or v_batch.shift_code<>p_shift_code
+  if not found or v_batch.performed_by<>v_actor or v_batch.status<>'open'
+     or v_batch.worker_id<>v_worker_id or v_batch.shift_code<>p_shift_code
      or v_batch.shift_date<>coalesce(p_shift_date,current_date)
      or lower(v_batch.process_name)<>lower(v_alloc.process)
      or v_batch.batch_type<>p_transaction_type then
