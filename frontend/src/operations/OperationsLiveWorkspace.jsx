@@ -821,9 +821,16 @@ export default function OperationsLiveWorkspace() {
 
       {page === 'overview' && <>
         <div className="ol-welcome"><div><span className="ol-eyebrow">SITE WORKSPACE</span><h2>{site || 'No site assigned'}</h2><p>Authenticated as {primaryRoleName}. Only assigned site and record permissions are available.</p></div><Pill tone="info">{currentRoles.map((r) => roleLabel(r)).join(' / ') || 'No role'}</Pill></div>
+        <div className="ol-condition-toolbar">
+          <Field label="Dashboard work date"><input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)}/></Field>
+          <Pill tone="info">{shiftAllocations.length} Custodian shift allocations</Pill>
+        </div>
         <div className="ol-metric-grid">
-          <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working + unallocated" icon={Boxes} tone="blue"/>
-          <Metric title="HHDs assigned / deployed" value={fmt(summary.assigned)} note="Custodian and GC/TL physical custody" icon={Smartphone} tone="violet"/>
+          <Metric title="Available Operations HHDs" value={fmt(summary.available)} note="Good + working + unheld stock" icon={Boxes} tone="blue"/>
+          <Metric title="Custodian-held HHDs" value={fmt(custodianAssignments.filter((d) => d.current_holder_type === 'onroll').length)} note="Currently in on-roll custody" icon={Smartphone} tone="violet"/>
+          <Metric title="GC / TL-held HHDs" value={fmt(custodianAssignments.filter((d) => d.current_holder_type === 'offroll').length)} note="Temporarily deployed through HOTO" icon={Users} tone="info"/>
+          <Metric title="Authorized HHD demand" value={fmt(shiftAllocations.reduce((sum, a) => sum + Number(a.authorized_quantity || 0), 0))} note="Total for selected date and permitted shifts" icon={ListChecks} tone="blue"/>
+          <Metric title="Pending Custodian collection" value={fmt(shiftAllocations.reduce((sum, a) => sum + Number(a.pending_quantity || 0), 0))} note="Authorized less collected" icon={Clock3} tone="amber"/>
           <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
