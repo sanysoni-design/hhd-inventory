@@ -106,7 +106,7 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
     </div>}
 
     {canCollect && <section className="ol-panel">
-      <header className="ol-panel-head"><div><h3>Take Custody</h3><p>Select any shift assigned to your responsibility. There is no process allocation or device quantity limit.</p></div></header>
+      <header className="ol-panel-head"><div><h3>Take Custody</h3><p>Select a shift for your custody session. The same Custodian can open separate sessions for A, B and C; no process allocation or quantity limit applies.</p></div></header>
       {!session && <div className="ol-form-grid ol-form-compact">
         <label className="ol-field">Shift
           <select value={shift} onChange={(e) => setShift(e.target.value)}>
