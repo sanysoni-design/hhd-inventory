@@ -95,11 +95,16 @@ export default function CustodyWorkspace({
   const shiftSelectionRequired = activeShifts.length > 1 && !selectedShift;
   const act = async (fn, successMessage) => {
     setBusy(true); setError(''); setNotice('');
+    let result;
     try {
-      const result = await fn();
+      result = await fn();
       setNotice(typeof successMessage === 'function' ? successMessage(result) : successMessage);
-      await refresh();
-      if (onRefresh) await onRefresh();
+      try {
+        await refresh();
+        if (onRefresh) await onRefresh();
+      } catch (refreshError) {
+        setError(`Transaction recorded, but the screen could not refresh: ${refreshError.message || 'refresh failed'}`);
+      }
       return result;
     } catch (e) {
       setError(e.message || 'The operation could not be completed.');
@@ -107,16 +112,16 @@ export default function CustodyWorkspace({
     } finally { setBusy(false); }
   };
 
-  const verify = (e) => {
+  const verify = async (e) => {
     e.preventDefault();
     if (!verifyScan.trim()) return setError('Scan HHD IMEI / Serial first.');
     if (!activeShifts.length) return setError('No shift is active according to the server clock. Refresh and retry.');
     if (shiftSelectionRequired || !selectedShift) return setError('Select one of the active shifts before verification.');
-    act(() => operationsApi.verifyCustodianHhd(site, verifyScan.trim(), selectedShift, verifyNotes),
+    const result = await act(() => operationsApi.verifyCustodianHhd(site, verifyScan.trim(), selectedShift, verifyNotes),
       (r) => r.status === 'already_verified'
         ? `${r.serial} is already verified — Ready to Deploy. No duplicate verification was created.`
         : `${r.serial} physically verified. Ready to Deploy; no Custodian assignment was created.`);
-    setVerifyScan(''); setVerifyNotes('');
+    if (result) { setVerifyScan(''); setVerifyNotes(''); }
   };
 
   const lookupSwapDevice = async () => {
@@ -147,30 +152,30 @@ export default function CustodyWorkspace({
     finally { setBusy(false); }
   };
 
-  const reportDamage = (e) => {
+  const reportDamage = async (e) => {
     e.preventDefault();
     if (!damageScan.trim()) return setError('Scan HHD IMEI / Serial first.');
     if (damagePhysical === 'good' && damageFunctional === 'working') return setError('Select a damaged or non-working condition.');
-    act(() => operationsApi.reportCustodianDamage(site, damageScan.trim(), damagePhysical, damageFunctional, damageCategory, damageNotes),
+    const result = await act(() => operationsApi.reportCustodianDamage(site, damageScan.trim(), damagePhysical, damageFunctional, damageCategory, damageNotes),
       (r) => `${r.serial} moved to Operations Damage Inventory. Any active GC / TL assignment was closed and the verification cycle invalidated.`);
-    setDamageScan(''); setDamageCategory(''); setDamageNotes('');
+    if (result) { setDamageScan(''); setDamageCategory(''); setDamageNotes(''); }
   };
 
-  const markRepaired = (e) => {
+  const markRepaired = async (e) => {
     e.preventDefault();
     if (!repairScan.trim()) return setError('Scan HHD IMEI / Serial first.');
-    act(() => operationsApi.markSiteItRepaired(site, repairScan.trim(), repairNotes),
+    const result = await act(() => operationsApi.markSiteItRepaired(site, repairScan.trim(), repairNotes),
       (r) => `${r.serial} marked Good + Working in Site IT. Create an IT-to-Operations repair return STO next.`);
-    setRepairScan(''); setRepairNotes('');
+    if (result) { setRepairScan(''); setRepairNotes(''); }
   };
 
-  const createRepairReturn = (e) => {
+  const createRepairReturn = async (e) => {
     e.preventDefault();
     const scans = returnScans.split(/[\\n,;]+/).map((value) => value.trim()).filter(Boolean);
     if (!scans.length) return setError('Scan or enter at least one repaired HHD.');
-    act(() => operationsApi.createSiteItRepairReturn(site, scans, returnNotes),
+    const result = await act(() => operationsApi.createSiteItRepairReturn(site, scans, returnNotes),
       (r) => `${r.sto_number} dispatched from Site IT to Operations for ${r.device_count} HHD(s). Receive each device against the STO; Custodian verification is required after receipt.`);
-    setReturnScans(''); setReturnNotes('');
+    if (result) { setReturnScans(''); setReturnNotes(''); }
   };
 
   return <div>
