@@ -1,0 +1,2 @@
+-- Consolidated into 20261202095558_hhd_guided_inventory_sto_workflow.sql.
+-- Source-department and route checks are included in the final STO RPC definitions.

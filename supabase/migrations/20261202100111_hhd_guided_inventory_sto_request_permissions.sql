@@ -1,0 +1,2 @@
+-- Consolidated into 20261202095558_hhd_guided_inventory_sto_workflow.sql.
+-- Custodian-only request creation, Site IT processing, and receiver permissions are included there.

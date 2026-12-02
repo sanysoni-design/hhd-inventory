@@ -239,7 +239,31 @@ export const operationsApi = {
   receiveStoDevice: (stoId, scanValue, department, notes) => rpc('hhd_sto_receive_device', {
     p_sto_id: stoId, p_scan_value: scanValue, p_destination_department: department, p_notes: notes || null,
   }),
-  listSto: (siteCode, limit = 100) => rpc('hhd_sto_list', { p_site_code: siteCode, p_limit: limit }),
+  listSto: (siteCode, limit = 100) => rpc('hhd_sto_list_v2', { p_site_code: siteCode, p_limit: limit }),
+  listProductMaster: (siteCode) => rpc('hhd_inventory_product_list', { p_site_code: siteCode }),
+  createProduct: (siteCode, product) => rpc('hhd_inventory_product_create', {
+    p_site_code: siteCode, p_product_name: product.product_name, p_product_type: product.product_type,
+    p_product_category: product.product_category, p_model: product.model, p_brand: product.brand,
+    p_brand_cost: Number(product.brand_cost),
+  }),
+  listInventory: (siteCode, department) => rpc('hhd_inventory_list', { p_site_code: siteCode, p_owner_department: department }),
+  addInventory: (siteCode, department, devices) => rpc('hhd_inventory_add_devices', {
+    p_site_code: siteCode, p_owner_department: department, p_devices: devices,
+  }),
+  createStoTransfer: (fromSite, toSite, fromDepartment, toDepartment, devices, notes) => rpc('hhd_sto_create_transfer', {
+    p_from_site_code: fromSite, p_to_site_code: toSite, p_from_department: fromDepartment,
+    p_to_department: toDepartment, p_devices: devices, p_notes: notes || null,
+  }),
+  receiveStoDevices: (stoId, devices, notes) => rpc('hhd_sto_receive_devices', {
+    p_sto_id: stoId, p_devices: devices, p_notes: notes || null,
+  }),
+  listDeviceRequests: (siteCode) => rpc('hhd_device_request_list', { p_site_code: siteCode }),
+  createDeviceRequest: (siteCode, quantity, reason) => rpc('hhd_custodian_create_device_request', {
+    p_site_code: siteCode, p_quantity: quantity, p_reason: reason,
+  }),
+  updateDeviceRequest: (requestId, status, notes) => rpc('hhd_device_request_update', {
+    p_request_id: requestId, p_status: status, p_notes: notes || null,
+  }),
   createRole: (role) => rpc('hhd_admin_create_role', {
     p_role_code: role.role_code,
     p_role_name: role.role_name,

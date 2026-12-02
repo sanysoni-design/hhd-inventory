@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import OperationsWorkspace from './operations/OperationsWorkspace.jsx';
 import OperationsLiveWorkspace from './operations/OperationsLiveWorkspace.jsx';
+import StoWorkflowPreview from './operations/StoWorkflowPreview.jsx';
 import {
   LayoutDashboard, Inbox, ScanLine, Boxes, ClipboardList, Settings, RefreshCw, ShieldCheck,
   X, Search, Truck, CheckCircle2, AlertTriangle, User, MapPin, Trash2, Send, LogOut, Lock, Upload, Camera,
@@ -162,7 +163,9 @@ export default function App() {
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const legacy = params.get('legacy') === '1';
   const preview = params.get('ops-ui') === 'preview';
+  const stoPreview = params.get('sto-preview') === '1';
   if (legacy) return <LegacyApp />;
+  if (stoPreview) return <StoWorkflowPreview />;
   if (preview) return <OperationsWorkspace />;
   return <OperationsLiveWorkspace />;
 }
