@@ -322,6 +322,7 @@ begin
     or public.hhd_has_permission('hoto','acknowledge',p_site_code)) then
     raise exception 'Forbidden: custody inventory is not permitted for this site';
   end if;
+
   with positions as (
     select p.*,ad.id as active_assignment_id,ad.shift_code as active_shift_code,latest.shift_code as latest_shift_code
     from public.device_stock_positions p
@@ -338,6 +339,7 @@ begin
     count(*) filter(where stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type in ('sto','hoto_takeover') and active_assignment_id is null),
     count(*) filter(where stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type='sto' and active_assignment_id is null)
   into v_with_gc,v_with_ops,v_custody_pending,v_ready,v_sto_ready from positions;
+
   with shifts(shift_code) as (values ('A'),('B'),('C')),
   positions as (
     select p.*,ad.id as active_assignment_id,ad.shift_code as active_shift_code,latest.shift_code as latest_shift_code
@@ -347,12 +349,16 @@ begin
     where p.site_code=p_site_code and p.owner_department='operations'
   )
   select coalesce(jsonb_object_agg(sh.shift_code,jsonb_build_object(
-    'with_gc',count(*) filter(where p.stock_state='assigned' and p.current_holder_type='offroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
-    'with_ops',count(*) filter(where p.latest_shift_code=sh.shift_code and p.stock_state in ('quarantined','maintenance','lost','retired')),
-    'custody_pending',count(*) filter(where p.stock_state='assigned' and p.current_holder_type='onroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
-    'ready_to_deploy',count(*) filter(where p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working' and p.last_reference_type='hoto_takeover' and p.active_assignment_id is null and p.latest_shift_code=sh.shift_code)
-  )), '{}'::jsonb) into v_by_shift
-  from shifts sh cross join positions p group by sh.shift_code;
+    'with_gc',(select count(*) from positions p where p.stock_state='assigned' and p.current_holder_type='offroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
+    'with_ops',(select count(*) from positions p where p.latest_shift_code=sh.shift_code
+      and not ((p.stock_state='assigned' and p.current_holder_type in ('offroll','onroll') and p.active_assignment_id is not null)
+        or (p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working'
+          and p.last_reference_type in ('sto','hoto_takeover') and p.active_assignment_id is null))),
+    'custody_pending',(select count(*) from positions p where p.stock_state='assigned' and p.current_holder_type='onroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
+    'ready_to_deploy',(select count(*) from positions p where p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working'
+      and p.last_reference_type='hoto_takeover' and p.active_assignment_id is null and p.latest_shift_code=sh.shift_code)
+  )), '{}'::jsonb) into v_by_shift from shifts sh;
+
   return jsonb_build_object('with_gc',coalesce(v_with_gc,0),'with_ops',coalesce(v_with_ops,0),
     'custody_pending',coalesce(v_custody_pending,0),'ready_to_deploy',coalesce(v_ready,0),
     'sto_ready_pool',coalesce(v_sto_ready,0),'by_shift',coalesce(v_by_shift,'{}'::jsonb));
