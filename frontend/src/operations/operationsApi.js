@@ -209,6 +209,7 @@ export const operationsApi = {
   getMyContext: () => rpc('hhd_get_my_context'),
   listSites: () => rpc('hhd_list_sites'),
   getSiteWorkspace: (siteCode) => rpc('hhd_get_site_workspace', { p_site_code: siteCode }),
+  getOverviewCurrentHolders: (siteCode) => rpc('hhd_overview_current_holders', { p_site_code: siteCode }),
   listOffrollWorkers: (siteCode) => rpc('hhd_list_offroll_workers', { p_site_code: siteCode }),
   lookupOffrollWorker: (employeeId, siteCode) => rpc('hhd_lookup_offroll_worker', { p_employee_id: employeeId, p_site_code: siteCode }),
   getHrSyncRuns: (limit = 20) => rpc('hhd_get_hr_sync_runs', { p_limit: limit }),
