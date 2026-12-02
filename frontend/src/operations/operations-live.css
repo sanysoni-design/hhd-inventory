@@ -26,3 +26,23 @@
 .ol-weekly-track span{display:block;height:100%;min-width:4px;background:linear-gradient(90deg,#0d8b83,#62c9bf);border-radius:999px}
 .ol-weekly-row>small{font-size:10px;color:#8794a5}
 @media(max-width:700px){.ol-condition-toolbar{grid-template-columns:1fr}.ol-condition-toolbar>.ol-button{width:100%}}
+
+
+/* Bulk opening-stock upload */
+.ol-bulk-divider{display:flex;align-items:center;gap:12px;margin:20px 0 16px;color:#8a98a9;font-size:9px;font-weight:850;letter-spacing:1.1px}
+.ol-bulk-divider:before,.ol-bulk-divider:after{content:"";height:1px;background:#e6edf4;flex:1}
+.ol-bulk-upload{display:grid;gap:13px}
+.ol-bulk-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.ol-bulk-head h4{display:flex;align-items:center;gap:8px;margin:0;color:#24364d;font-size:12px}
+.ol-bulk-head p{margin:5px 0 0;color:#8794a5;font-size:10px}
+.ol-bulk-controls{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(250px,1.2fr);gap:12px;align-items:end}
+.ol-bulk-file{min-height:40px;display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px dashed #9db9b6;border-radius:9px;background:#f4fbfa;color:#24736e;font-size:11px;font-weight:750;cursor:pointer;position:relative;overflow:hidden}
+.ol-bulk-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.ol-bulk-summary{display:flex;flex-wrap:wrap;gap:8px}
+.ol-bulk-summary span{padding:7px 10px;border:1px solid #e4eaf1;border-radius:8px;background:#f8fafc;color:#65758a;font-size:10px}
+.ol-bulk-summary strong{color:#26374e;margin-right:3px}
+.ol-bulk-valid,.ol-bulk-invalid{display:inline-flex;align-items:flex-start;gap:5px;font-size:10px}
+.ol-bulk-valid{color:#137a59}.ol-bulk-invalid{color:#b94141;max-width:260px;white-space:normal;line-height:1.4}
+.ol-bulk-upload .ol-simple-table{max-height:390px}
+.ol-bulk-upload .ol-simple-table th{position:sticky;top:0;z-index:1}
+@media(max-width:700px){.ol-bulk-head{flex-direction:column}.ol-bulk-controls{grid-template-columns:1fr}.ol-bulk-upload .ol-form-actions{flex-wrap:wrap}}
