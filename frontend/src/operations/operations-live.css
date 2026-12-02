@@ -46,3 +46,5 @@
 .ol-bulk-upload .ol-simple-table{max-height:390px}
 .ol-bulk-upload .ol-simple-table th{position:sticky;top:0;z-index:1}
 @media(max-width:700px){.ol-bulk-head{flex-direction:column}.ol-bulk-controls{grid-template-columns:1fr}.ol-bulk-upload .ol-form-actions{flex-wrap:wrap}}
+
+.ol-custody-scan-row{display:flex;gap:8px;align-items:stretch}.ol-custody-scan-row input{flex:1;min-width:0;border:1px solid #dce4ee;border-radius:8px;background:#fff;padding:10px 11px;color:#25364e;font:inherit;font-size:11px}.ol-custody-scan-row .ol-button{white-space:nowrap}@media(max-width:700px){.ol-custody-scan-row{flex-direction:column}}
