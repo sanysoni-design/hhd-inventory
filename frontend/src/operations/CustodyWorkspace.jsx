@@ -63,14 +63,29 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
     } finally { setBusy(false); }
   };
 
+
+  const closeSession = async () => {
+    if (!session?.id || session.status !== 'open') return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await operationsApi.closeCustodySession(session.id);
+      setSession((current) => ({ ...current, status: result.status, closed_at: result.closed_at }));
+      try { await Promise.all([refreshSessionDevices(session.id), refreshSummary()]); } catch { /* The close RPC has already committed. */ }
+      setNotice('Shift session closed. All HHDs in this session have completed Asset Manager takeover.');
+      if (onRefresh) await onRefresh();
+    } catch (e) {
+      setError(e.message || 'Shift session could not be closed.');
+    } finally { setBusy(false); }
+  };
+
   const collectDevice = async (event) => {
     event.preventDefault();
-    if (!session?.id || !scanValue.trim()) return;
+    if (!session?.id || session.status !== 'open' || !scanValue.trim()) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await operationsApi.collectCustodyDevice(site, session.id, scanValue.trim());
       setScanValue('');
-      await Promise.all([refreshSessionDevices(session.id), refreshSummary()]);
+      try { await Promise.all([refreshSessionDevices(session.id), refreshSummary()]); } catch { /* Collection has already committed. */ }
       setNotice(`${result.serial} collected into Shift ${session.shift_code} custody.`);
       if (onRefresh) await onRefresh();
     } catch (e) {
@@ -98,19 +113,16 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
             <option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option>
           </select>
         </label>
-        <label className="ol-field">Work date
-          <input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} />
-        </label>
         <div className="ol-form-actions"><button className="ol-button ol-button-primary" onClick={startSession} disabled={busy || !site || !workDate}>
           {busy ? 'Opening…' : 'Start / Resume Shift Custody'}
         </button></div>
       </div>}
       {session && <div>
         <div className="ol-alert ol-alert-info">
-          Active session · <strong>Shift {session.shift_code}</strong> · {session.work_date} · {profile?.full_name || session.employee_id}
+          {session.status === 'open' ? 'Active session' : 'Closed session'} · <strong>Shift {session.shift_code}</strong> · {session.work_date} · {profile?.full_name || session.employee_id}
           <button type="button" className="ol-text-button" onClick={resumeAnotherShift}>Change shift</button>
         </div>
-        <form className="ol-form-grid" onSubmit={collectDevice}>
+        {session.status === 'open' && <form className="ol-form-grid" onSubmit={collectDevice}>
           <label className="ol-field">Scan HHD IMEI / Asset Serial
             <input autoFocus autoComplete="off" autoCapitalize="characters" spellCheck="false"
               value={scanValue} onChange={(e) => setScanValue(e.target.value)}
@@ -121,8 +133,10 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
           <div className="ol-form-actions"><button className="ol-button ol-button-primary" type="submit" disabled={busy || !scanValue.trim()}>
             <ScanLine size={16}/> {busy ? 'Validating…' : 'Validate & Take Custody'}
           </button></div>
-        </form>
-        <div className="ol-form-note">A device still held by the previous shift's GC/TL remains blocked until Asset Manager confirms takeover into Operations inventory.</div>
+        </form>}
+        {session.status === 'open' && <div className="ol-form-note">A device still held by the previous shift's GC/TL remains blocked until Asset Manager confirms takeover into Operations inventory.</div>}
+        {session.status === 'open' && <div className="ol-form-actions"><button className="ol-button ol-button-secondary" type="button" onClick={closeSession} disabled={busy}>Close shift session</button></div>}
+        {session.status === 'closed' && <div className="ol-form-note">This shift is closed. Start another shift to collect additional HHDs.</div>}
       </div>}
       {error && <div className="ol-alert ol-alert-error" role="alert">{error}</div>}
       {notice && <div className="ol-alert ol-alert-info" role="status">{notice}</div>}
@@ -145,6 +159,14 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
         {!devices.length && <div className="ol-empty"><Package size={24}/><strong>No HHDs scanned in this shift yet</strong><span>Scan an eligible HHD to start the custody record.</span></div>}
       </div>}
       {!session && <div className="ol-form-note">Select a shift and start or resume the session to see its scanned devices. The same Custodian may open A, B and C sessions separately.</div>}
+    </section>}
+
+    {canView && <section className="ol-panel">
+      <header className="ol-panel-head"><div><h3>Shift-wise custody status</h3><p>Counts follow the shift recorded on each Custodian assignment and the latest Asset Manager return.</p></div></header>
+      <div className="ol-simple-table"><table><thead><tr><th>Shift</th><th>With GC / TL</th><th>With Operations</th><th>Custody pending</th><th>Ready to deploy</th></tr></thead>
+        <tbody>{['A','B','C'].map((code) => { const row = summary.by_shift?.[code] || {}; return <tr key={code}><td><strong>Shift {code}</strong></td><td>{Number(row.with_gc || 0).toLocaleString('en-IN')}</td><td>{Number(row.with_ops || 0).toLocaleString('en-IN')}</td><td>{Number(row.custody_pending || 0).toLocaleString('en-IN')}</td><td>{Number(row.ready_to_deploy || 0).toLocaleString('en-IN')}</td></tr>; })}</tbody>
+      </table></div>
+      <div className="ol-form-note">STO-received ready pool not yet assigned to a shift: <strong>{Number(summary.sto_ready_pool || 0).toLocaleString('en-IN')}</strong> HHD(s).</div>
     </section>}
     {!canView && <div className="ol-alert ol-alert-info"><ShieldAlert size={16}/> Custody inventory access is not enabled for this account.</div>}
   </div>;
