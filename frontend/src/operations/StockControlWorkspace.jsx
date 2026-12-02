@@ -106,7 +106,8 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
  const menu=[
   ...(canProduct?[['products','Master product']]:[]),
   ...(canAdd?[['inventory','Add / update inventory']]:[]),
-  ...(canCreate?[['sto','Create STO']]:[]),\n  ...(canReceive?[['receive','Receive STO']]:[]),
+  ...(canCreate?[['sto','Create STO']]:[]),
+  ...(canReceive?[['receive','Receive STO']]:[]),
   ...(canRequest||can('sto','view')?[['requests','IT device requests']]:[]),
   ...(can('inventory','view')?[['register','Inventory & STO register']]:[]),
  ];
