@@ -1303,11 +1303,7 @@ begin
     'to_department','operations','to_holder_name','Operations Inventory',
     'stock_state',v_stock_state,'transaction_type','takeover','shift_code',p_shift_code);
 end;
-$function$
-
-revoke all on function public.hhd_custody_close_session(uuid) from public,anon;
-grant execute on function public.hhd_custody_close_session(uuid) to authenticated;
-
+$function$;
 revoke all on function public.hhd_custody_open_session(text,text,date) from public,anon;
 revoke all on function public.hhd_custodian_collect_device(text,uuid,text) from public,anon;
 revoke all on function public.hhd_custody_list_session_devices(uuid) from public,anon;
