@@ -23,6 +23,24 @@ function Stat({ label, value, icon: Icon, tone = 'blue', detail }) {
   </div>;
 }
 
+function Panel({ title, subtitle, action, children }) {
+  return <section className="ol-panel">
+    <header className="ol-panel-head"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{action}</header>
+    {children}
+  </section>;
+}
+function Field({ label, children }) { return <label className="ol-field"><span>{label}</span>{children}</label>; }
+function Button({ children, onClick, disabled, tone = 'primary', type = 'button' }) {
+  return <button type={type} className={`ol-button ol-button-${tone}`} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+function ScanInput({ value, onChange, placeholder, required = false }) {
+  return <div className="ol-scan-control"><div className="ol-scan-input-wrap">
+    <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+      autoComplete="off" autoCapitalize="characters" spellCheck="false" required={required}/>
+    <span className="ol-scan-camera-btn" aria-hidden="true"><ScanLine size={17}/></span>
+  </div></div>;
+}
+
 export default function CustodyWorkspace({
   site, profile, canCollect = false, canView = false, canDamage = false, canRepair = false, onRefresh,
 }) {
