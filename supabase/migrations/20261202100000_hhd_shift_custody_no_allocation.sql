@@ -835,7 +835,7 @@ grant execute on function public.hhd_custodian_collect_device(text,uuid,text) to
 grant execute on function public.hhd_custody_list_session_devices(uuid) to authenticated;
 grant execute on function public.hhd_custody_inventory_summary(text) to authenticated;
 
-commit;
+
 CREATE OR REPLACE FUNCTION public.hhd_hoto_resolve_device(p_scan_value text, p_site_code text, p_action text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -1311,5 +1311,4 @@ begin
 end;
 $function$
 
-
-
+commit;
