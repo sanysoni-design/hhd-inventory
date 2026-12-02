@@ -6,7 +6,7 @@ import {
 import { operationsApi } from './operationsApi.js';
 
 const when = (value) => value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—';
-const human = (value) => String(value || '').replaceAll('_', ' ').replace(/\\b\\w/g, (c) => c.toUpperCase());
+const human = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const statusLabel = (status) => ({
   with_gc: 'With GC / TL',
   ops_pending: 'Operations · Verification pending',
