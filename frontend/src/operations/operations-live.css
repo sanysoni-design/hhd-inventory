@@ -26,3 +26,16 @@
 .ol-weekly-track span{display:block;height:100%;min-width:4px;background:linear-gradient(90deg,#0d8b83,#62c9bf);border-radius:999px}
 .ol-weekly-row>small{font-size:10px;color:#8794a5}
 @media(max-width:700px){.ol-condition-toolbar{grid-template-columns:1fr}.ol-condition-toolbar>.ol-button{width:100%}}
+
+
+/* Final HHD shift custody workspace */
+.ol-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0;padding:4px;border:1px solid #e6edf4;border-radius:10px;background:#f8fafc}
+.ol-tabs button{display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;background:transparent;color:#5b6b80;border-radius:8px;padding:9px 12px;font-size:11px;font-weight:750;cursor:pointer}
+.ol-tabs button.active{background:#fff;border-color:#dce7ee;color:#08746e;box-shadow:0 1px 3px #0f172a12}
+.ol-shift-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ol-shift-cards .ol-panel{margin:0;padding:12px}.ol-shift-cards strong{display:block;color:#21364d;font-size:14px}
+.ol-shift-cards p{margin:6px 0;color:#08746e;font-size:13px;font-weight:750}
+.ol-shift-cards small{font-size:10px;color:#64748b}
+.ol-form-grid .ol-form-grid{grid-template-columns:90px repeat(2,minmax(130px,1fr));align-items:end;padding:10px;border:1px solid #e6edf4;border-radius:10px;background:#fbfdff}
+.ol-form-grid .ol-form-grid>strong{align-self:center;color:#33465d}
+@media(max-width:700px){.ol-shift-cards{grid-template-columns:1fr}.ol-tabs{overflow-x:auto;flex-wrap:nowrap}.ol-tabs button{white-space:nowrap}}

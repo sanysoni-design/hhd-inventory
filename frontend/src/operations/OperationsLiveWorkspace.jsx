@@ -12,6 +12,7 @@ import {
 import './operations-live.css';
 import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
+import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -522,8 +523,9 @@ export default function OperationsLiveWorkspace() {
   const nav = useMemo(() => {
     const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
-    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create')) items.push({ id: 'custody', label: 'Take Custody & Inventory', icon: ScanLine });
+    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
+    if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
     if (can('admin_users', 'view') || can('admin_users', 'create')) items.push({ id: 'users', label: 'Users & IDs', icon: UserRoundPlus });
@@ -628,10 +630,14 @@ export default function OperationsLiveWorkspace() {
       {page === 'custody' && <CustodyWorkspace
         site={site}
         profile={profile}
-        canCollect={can('employee_collection', 'scan_assign')}
-        canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge')}
+        canCollect={currentRoles.some((r) => r.role_code === 'assigned_employee')}
+        canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge') || can('shift_management', 'view')}
+        canDamage={can('inventory', 'reconcile')}
+        canRepair={can('inventory', 'repair')}
         onRefresh={() => loadSiteData(site)}
       />}
+
+      {page === 'shift-admin' && can('shift_management', 'manage') && <ShiftAdminWorkspace site={site} onSaved={() => loadSiteData(site)} />}
 
       {page === 'hoto' && <HotoWizard site={site} canTakeover={can('hoto', 'acknowledge')} onComplete={() => loadSiteData(site)} />}
 
@@ -737,12 +743,12 @@ export default function OperationsLiveWorkspace() {
           <Field label="Reconciliation reason"><input value={reconcileForm.reason} onChange={(e) => setReconcileForm({ ...reconcileForm, reason: e.target.value })} required/></Field>
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save audited opening position</Button></div>
         </form>
-        <div className="ol-form-note">The form refuses to overwrite an asset with an active device custody assignment. Opening reconciliation cannot move an existing HHD into Site IT; Site IT receipts must be completed against an approved STO.</div>
+        <div className="ol-form-note">The form refuses to move a device with an active GC / TL holder. Damaged/quarantined HHDs can move to Site IT only for repair; Site IT must receive them against the STO.</div>
       </Panel>}
 
 
       {page === 'sto' && <>
-        {can('sto', 'create') && <Panel title="Create STO request to Site IT" subtitle="The request remains in Operations inventory until approved under the STO workflow. Asset Manager dispatches only after approval.">
+        {can('sto', 'create') && <Panel title="Create STO request to Site IT" subtitle="The request remains in Operations inventory until approved. Standard stock follows the normal STO flow; quarantined or damaged HHDs may be sent to Site IT for repair.">
           <form className="ol-form-grid" onSubmit={addStoScan}>
             <Field label="Source site"><input value={site} disabled/></Field>
             <Field label="Destination site"><select value={stoForm.to_site_code} onChange={(e) => setStoForm({ ...stoForm, to_site_code: e.target.value })} required><option value="">Select destination site</option>{siteOptions.map((s) => <option key={s} value={s}>{s}{s === site ? ' · Same-site Site IT' : ''}</option>)}</select></Field>
@@ -754,7 +760,7 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-sto-scan-list">
             <div className="ol-sto-scan-heading"><strong>Devices in request</strong><Pill tone="info">{stoScans.length} HHD(s)</Pill></div>
             {stoScans.map((scan, index) => <div className="ol-sto-scan-item" key={`${scan}:${index}`}><span>{index + 1}. {scan}</span><button type="button" onClick={() => setStoScans((rows) => rows.filter((_, i) => i !== index))}>Remove</button></div>)}
-            {!stoScans.length && <small>No HHDs added. Only unheld Good + Working Operations stock can be requested.</small>}
+            {!stoScans.length && <small>No HHDs added. Good + Working stock follows the standard transfer rule. Quarantined / damaged HHDs are accepted only for Operations-to-Site-IT repair transfers.</small>}
           </div>
           <div className="ol-form-actions"><Button type="button" disabled={busy || !stoForm.to_site_code || !stoScans.length} onClick={createStoRequest}>Create STO request {stoScans.length ? `(${stoScans.length})` : ''}</Button></div>
           <div className="ol-form-note">For Site IT transfers, the designated site approver must approve before Asset Manager dispatch. Request creation does not dispatch or change stock custody.</div>
