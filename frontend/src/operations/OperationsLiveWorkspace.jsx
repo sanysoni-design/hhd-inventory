@@ -12,6 +12,7 @@ import {
 import './operations-live.css';
 import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
+import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -522,8 +523,9 @@ export default function OperationsLiveWorkspace() {
   const nav = useMemo(() => {
     const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
-    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create')) items.push({ id: 'custody', label: 'Take Custody & Inventory', icon: ScanLine });
+    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
+    if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
     if (can('admin_users', 'view') || can('admin_users', 'create')) items.push({ id: 'users', label: 'Users & IDs', icon: UserRoundPlus });
@@ -629,9 +631,13 @@ export default function OperationsLiveWorkspace() {
         site={site}
         profile={profile}
         canCollect={can('employee_collection', 'scan_assign')}
-        canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge')}
+        canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge') || can('shift_management', 'view')}
+        canDamage={can('inventory', 'reconcile')}
+        canRepair={can('inventory', 'repair')}
         onRefresh={() => loadSiteData(site)}
       />}
+
+      {page === 'shift-admin' && can('shift_management', 'manage') && <ShiftAdminWorkspace site={site} onSaved={() => loadSiteData(site)} />}
 
       {page === 'hoto' && <HotoWizard site={site} canTakeover={can('hoto', 'acknowledge')} onComplete={() => loadSiteData(site)} />}
 
