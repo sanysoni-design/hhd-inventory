@@ -136,7 +136,7 @@ function ConditionPicker({ physical, functional, onPhysical, onFunctional, notes
   </div>;
 }
 
-export default function HotoWizard({ site, onComplete }) {
+export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const [screen, setScreen] = useState('shift');
   const [shift, setShift] = useState('');
   const [flow, setFlow] = useState('');
@@ -199,6 +199,7 @@ export default function HotoWizard({ site, onComplete }) {
   };
 
   const startFlow = (nextFlow) => {
+    if (nextFlow !== 'handover' && !canTakeover) return fail('Only an authorized Asset Manager can perform takeover or mid-shift swap.');
     clearMessages();
     setFlow(nextFlow);
     setWorker(null);
@@ -421,17 +422,17 @@ export default function HotoWizard({ site, onComplete }) {
         <div className="hw-step-toolbar">{backButton('shift')}<span className="hw-chip">SHIFT {shift}</span></div>
         <div className="hw-eyebrow">CHOOSE OPERATION</div>
         <h1>What needs to be done?</h1>
-        <p className="hw-subtitle">Choose one process for Shift {shift}. Only the selected workflow will open.</p>
+        <p className="hw-subtitle">Choose the HOTO action for Shift {shift}. Custodians can hand over HHDs to GC / TL; authorized Asset Managers can take them back.</p>
         <div className="hw-process-grid">
           <button type="button" className="hw-process-card" onClick={() => startFlow('handover')}>
             <span className="hw-process-icon"><ArrowRight size={22}/></span><strong>Handover</strong><p>Issue an HHD to a GC / TL for the shift.</p><small>START HANDOVER <ArrowRight size={14}/></small>
           </button>
-          <button type="button" className="hw-process-card" onClick={() => startFlow('takeover')}>
-            <span className="hw-process-icon"><Package size={22}/></span><strong>Takeover</strong><p>Receive an HHD back from the current GC / TL into Operations inventory.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
-          </button>
-          <button type="button" className="hw-process-card" onClick={() => startFlow('swap')}>
+          {canTakeover && <button type="button" className="hw-process-card" onClick={() => startFlow('takeover')}>
+            <span className="hw-process-icon"><Package size={22}/></span><strong>Asset Manager Takeover</strong><p>Receive an HHD back from its current GC / TL directly into Operations inventory.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
+          </button>}
+          {canTakeover && <button type="button" className="hw-process-card" onClick={() => startFlow('swap')}>
             <span className="hw-process-icon"><RefreshCw size={22}/></span><strong>Mid-shift swap</strong><p>Transfer an HHD from its current holder to another GC / TL.</p><small>START SWAP <ArrowRight size={14}/></small>
-          </button>
+          </button>}
         </div>
       </section>}
 
