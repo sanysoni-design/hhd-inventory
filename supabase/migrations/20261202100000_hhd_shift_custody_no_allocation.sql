@@ -1219,6 +1219,11 @@ begin
    where device_serial=v_serial and site_code=p_site_code and status='active'
    order by assigned_at desc limit 1 for update;
   if not found then raise exception 'No active virtual custodian assignment exists'; end if;
+  if v_assignment.custody_session_id is not null
+     and (v_assignment.shift_code<>p_shift_code
+       or v_assignment.work_date<>coalesce(p_shift_date,current_date)) then
+    raise exception 'Selected Asset Manager takeover shift/date does not match the original Custodian session';
+  end if;
   select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
   if not found or v_pos.site_code<>p_site_code then raise exception 'HHD is not registered at the selected site'; end if;
   if v_pos.current_holder_type is distinct from 'offroll'
