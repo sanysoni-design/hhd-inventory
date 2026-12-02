@@ -1174,8 +1174,7 @@ begin
     'worker_name',v_worker_name,'worker_type',v_worker_type,'shift_code',p_shift_code,
     'transaction_type',p_transaction_type,'worker_validation_source',v_validation_source);
 end;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.hhd_hoto_takeover_to_operations(p_device_serial text, p_site_code text, p_shift_code text, p_shift_date date DEFAULT CURRENT_DATE, p_physical_condition text DEFAULT 'good'::text, p_functional_condition text DEFAULT 'working'::text, p_notes text DEFAULT NULL::text)
  RETURNS jsonb
