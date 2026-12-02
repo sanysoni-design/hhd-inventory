@@ -1,3 +1,8 @@
+const localBusinessDate = () => {
+  const date = new Date();
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+};
+
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 const SESSION_KEY = 'hhd_operations_auth_v1';
@@ -293,7 +298,7 @@ export const operationsApi = {
     p_device_serial: row.device_serial,
     p_offroll_employee_id: row.offroll_employee_id,
     p_shift_code: row.shift_code,
-    p_shift_date: row.shift_date || new Date().toISOString().slice(0, 10),
+    p_shift_date: row.shift_date || localBusinessDate(),
     p_transaction_type: row.transaction_type || 'handover',
     p_notes: row.notes || null,
     p_physical_condition: row.physical_condition || 'good',
@@ -304,7 +309,7 @@ export const operationsApi = {
     p_physical_condition: row.physical_condition,
     p_functional_condition: row.functional_condition,
     p_shift_code: row.shift_code,
-    p_shift_date: row.shift_date || new Date().toISOString().slice(0, 10),
+    p_shift_date: row.shift_date || localBusinessDate(),
     p_notes: row.notes || null,
   }),
   validateHotoWorker: (employeeId, siteCode, action = 'handover') => rpc('hhd_hoto_validate_worker', {
