@@ -106,7 +106,7 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
  const menu=[
   ...(canProduct?[['products','Master product']]:[]),
   ...(canAdd?[['inventory','Add / update inventory']]:[]),
-  ...((canCreate||canReceive)?[['sto','Create / receive STO']]:[]),
+  ...(canCreate?[['sto','Create STO']]:[]),\n  ...(canReceive?[['receive','Receive STO']]:[]),
   ...(canRequest||can('sto','view')?[['requests','IT device requests']]:[]),
   ...(can('inventory','view')?[['register','Inventory & STO register']]:[]),
  ];
@@ -145,7 +145,7 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
   {view==='requests'&&<Card title="IT device requests" subtitle="Only Custodians can submit requests. Site IT processes requests and creates the STO from its inventory.">
    {canRequest&&<div className="ol-form-grid"><Field label="Requesting site"><input value={site} disabled/></Field><Field label="Quantity"><input type="number" min="1" max="100" value={requestQty} onChange={e=>setRequestQty(e.target.value)}/></Field><Field label="Reason"><textarea value={requestReason} onChange={e=>setRequestReason(e.target.value)} required/></Field><button className={cls.btn} disabled={busy||!requestReason.trim()||Number(requestQty)<1} onClick={createRequest}>Submit request to Site IT</button></div>}
    {(isSiteIT||isAdmin)&&requests.map(r=><div className="ol-sto-scan-item" key={r.id}><span><b>{r.request_number}</b> · {r.site_code} · Qty {r.quantity}<small>{r.reason} · {r.status}</small></span>{r.status==='open'&&<button onClick={()=>updateRequest(r,'in_progress')}>Start</button>}{r.status==='in_progress'&&<button onClick={()=>updateRequest(r,'fulfilled')}>Mark fulfilled</button>}</div>)}
-   {isCustodian&&requests.filter(r=>r.requested_by===undefined||true).map(r=><div className="ol-sto-scan-item" key={r.id}><span>{r.request_number} · Qty {r.quantity}<small>{r.status} · {r.reason}</small></span></div>)}
+   {isCustodian&&requests.filter(r=>r.requested_by===undefined||r.requested_by).map(r=><div className="ol-sto-scan-item" key={r.id}><span>{r.request_number} · Qty {r.quantity}<small>{r.status} · {r.reason}</small></span></div>)}
   </Card>}
   {view==='register'&&<><Card title="Inventory register" subtitle="Live device positions for the selected site."><div className="ol-simple-table"><table><thead><tr><th>IMEI</th><th>Serial</th><th>Product</th><th>Owner</th><th>Condition</th><th>State</th></tr></thead><tbody>{inventory.map(d=><tr key={d.serial}><td className="ol-mono">{d.imei||'—'}</td><td className="ol-mono">{d.serial}</td><td>{d.product_name||d.make+' '+d.model}</td><td>{human(d.owner_department)}</td><td>{human(d.physical_condition)}</td><td>{human(d.stock_state)}</td></tr>)}</tbody></table></div></Card><Card title="STO register" subtitle="Dispatch, partial receipt and full receipt history."><div className="ol-simple-table"><table><thead><tr><th>STO</th><th>From</th><th>To</th><th>Status</th><th>Devices</th><th>Received</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}><td>{o.sto_number}</td><td>{o.from_site_code} · {human(o.from_department)}</td><td>{o.to_site_code} · {human(o.to_department)}</td><td>{human(o.status)}</td><td>{o.device_count}</td><td>{o.received_count}</td></tr>)}</tbody></table></div></Card></>}
   {view==='receive'&&<Card title="Receive STO" subtitle="Select a dispatched STO for your destination site. No approval is required.">
