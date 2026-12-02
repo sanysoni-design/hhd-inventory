@@ -297,6 +297,29 @@ export const operationsApi = {
   listCustodySessionDevices: (sessionId) => rpc('hhd_custody_list_session_devices', { p_session_id: sessionId }),
   getCustodyInventory: (siteCode) => rpc('hhd_custody_inventory_summary', { p_site_code: siteCode }),
   closeCustodySession: (sessionId) => rpc('hhd_custody_close_session', { p_session_id: sessionId }),
+  getActiveShifts: (siteCode) => rpc('hhd_get_active_shifts', { p_site_code: siteCode }),
+  listSiteShiftSchedules: (siteCode) => rpc('hhd_admin_list_site_shift_schedules', { p_site_code: siteCode }),
+  saveSiteShiftSchedule: (siteCode, effectiveFrom, shifts) => rpc('hhd_admin_save_site_shift_schedule', {
+    p_site_code: siteCode, p_effective_from: effectiveFrom, p_shifts: shifts,
+  }),
+  verifyCustodianHhd: (siteCode, scanValue, shiftCode, notes = '') => rpc('hhd_custodian_verify_device', {
+    p_site_code: siteCode, p_scan_value: scanValue, p_shift_code: shiftCode || null, p_notes: notes || null,
+  }),
+  custodianMidShiftSwap: (siteCode, scanValue, toEmployeeId, notes = '') => rpc('hhd_custodian_mid_shift_swap', {
+    p_site_code: siteCode, p_scan_value: scanValue, p_to_employee_id: toEmployeeId, p_notes: notes || null,
+  }),
+  reportCustodianDamage: (siteCode, scanValue, physicalCondition, functionalCondition, category, notes = '') => rpc('hhd_custodian_report_damage', {
+    p_site_code: siteCode, p_scan_value: scanValue, p_physical_condition: physicalCondition,
+    p_functional_condition: functionalCondition, p_damage_category: category || null, p_notes: notes || null,
+  }),
+  listShiftCustodyDevices: (siteCode) => rpc('hhd_list_shift_custody_inventory', { p_site_code: siteCode }),
+  listCustodyEvents: (siteCode, limit = 200) => rpc('hhd_list_custody_events', { p_site_code: siteCode, p_limit: limit }),
+  markSiteItRepaired: (siteCode, scanValue, notes = '') => rpc('hhd_site_it_mark_repaired', {
+    p_site_code: siteCode, p_scan_value: scanValue, p_notes: notes || null,
+  }),
+  createSiteItRepairReturn: (siteCode, scans, notes = '') => rpc('hhd_site_it_create_repair_return', {
+    p_site_code: siteCode, p_scans: scans, p_notes: notes || null,
+  }),
   getDeviceConditionDashboard: (siteCode, fromDate, toDate, search = '', limit = 300) => rpc('hhd_get_device_condition_dashboard', {
     p_site_code: siteCode, p_from_date: fromDate, p_to_date: toDate,
     p_search: search || null, p_limit: limit,
