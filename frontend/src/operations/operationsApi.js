@@ -204,11 +204,9 @@ export const operationsApi = {
   getMyContext: () => rpc('hhd_get_my_context'),
   listSites: () => rpc('hhd_list_sites'),
   getSiteWorkspace: (siteCode) => rpc('hhd_get_site_workspace', { p_site_code: siteCode }),
-  listAllocations: (siteCode) => rpc('hhd_list_allocations', { p_site_code: siteCode }),
   listOffrollWorkers: (siteCode) => rpc('hhd_list_offroll_workers', { p_site_code: siteCode }),
   lookupOffrollWorker: (employeeId, siteCode) => rpc('hhd_lookup_offroll_worker', { p_employee_id: employeeId, p_site_code: siteCode }),
   getHrSyncRuns: (limit = 20) => rpc('hhd_get_hr_sync_runs', { p_limit: limit }),
-  listMyDevices: () => rpc('hhd_list_my_devices'),
   openCustodySession: (siteCode, shiftCode, workDate) => rpc('hhd_custody_open_session', {
     p_site_code: siteCode, p_shift_code: shiftCode, p_work_date: workDate,
   }),
@@ -216,6 +214,7 @@ export const operationsApi = {
     p_site_code: siteCode, p_session_id: sessionId, p_scan_value: scanValue,
   }),
   listCustodySessionDevices: (sessionId) => rpc('hhd_custody_list_session_devices', { p_session_id: sessionId }),
+  closeCustodySession: (sessionId) => rpc('hhd_custody_close_session', { p_session_id: sessionId }),
   getCustodyInventory: (siteCode) => rpc('hhd_custody_inventory_summary', { p_site_code: siteCode }),
   listEmployees: (siteCode) => rpc('hhd_admin_list_onroll_employees', { p_site_code: siteCode }),
   listAllocatableEmployees: (siteCode) => rpc('hhd_list_allocatable_employees', { p_site_code: siteCode }),
@@ -289,23 +288,6 @@ export const operationsApi = {
   }),
   resetUserPassword: (userId, password) => invoke('admin-manage-user', {
     action: 'reset_password', user_id: userId, password,
-  }),
-  createOrAdjustAllocation: (allocation) => rpc('hhd_create_or_adjust_allocation', {
-    p_site_code: allocation.site_code,
-    p_employee_id: allocation.employee_id,
-    p_process: allocation.process,
-    p_authorized_quantity: Number(allocation.authorized_quantity),
-    p_reason: allocation.reason || null,
-    p_expected_version: allocation.expected_version ?? null,
-  }),
-  scanAssignDevice: (siteCode, allocationId, scanValue) => rpc('hhd_scan_assign_device', {
-    p_site_code: siteCode, p_allocation_id: allocationId, p_scan_value: scanValue,
-  }),
-  returnAssignedDevice: (serial, physicalCondition, functionalCondition, notes) => rpc('hhd_return_assigned_device', {
-    p_device_serial: serial,
-    p_physical_condition: physicalCondition,
-    p_functional_condition: functionalCondition,
-    p_notes: notes || null,
   }),
   recordHotoTransfer: (row) => rpc('hhd_record_hoto_transfer', {
     p_device_serial: row.device_serial,
