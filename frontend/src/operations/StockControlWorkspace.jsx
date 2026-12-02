@@ -41,14 +41,13 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
  const load=async()=>{
    if(!site)return;setBusy(true);
    try{
-     const [p,its,ops,sto,req]=await Promise.all([
+     const [p,inventorySets,sto,req]=await Promise.all([
        canProduct||can('inventory','view')?operationsApi.listProductMaster(site):Promise.resolve([]),
-       can('inventory','view')?operationsApi.listInventory(site,'it'):Promise.resolve([]),
-       can('inventory','view')?operationsApi.listInventory(site,'operations'):Promise.resolve([]),
+       Promise.all(owners.map(department=>operationsApi.listInventory(site,department))),
        can('sto','view')||can('sto','create')||can('sto','receive')?operationsApi.listSto(site,150):Promise.resolve([]),
-       can('sto','view')||canRequest?operationsApi.listDeviceRequests(site):Promise.resolve([]),
+       (isSiteIT||isAdmin||isCustodian)?operationsApi.listDeviceRequests(site):Promise.resolve([]),
      ]);
-     setProducts(Array.isArray(p)?p:[]);setInventory([...(Array.isArray(its)?its:[]),...(Array.isArray(ops)?ops:[])]);
+     setProducts(Array.isArray(p)?p:[]);setInventory(inventorySets.flatMap(rows=>Array.isArray(rows)?rows:[]));
      setOrders(Array.isArray(sto)?sto:[]);setRequests(Array.isArray(req)?req:[]);
    }catch(e){flash(e.message||'Unable to load inventory and STO data.','error');}
    finally{setBusy(false);}
@@ -108,7 +107,7 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
   ...(canAdd?[['inventory','Add / update inventory']]:[]),
   ...(canCreate?[['sto','Create STO']]:[]),
   ...(canReceive?[['receive','Receive STO']]:[]),
-  ...(canRequest||can('sto','view')?[['requests','IT device requests']]:[]),
+  ...(canRequest||isSiteIT||isAdmin?[['requests','IT device requests']]:[]),
   ...(can('inventory','view')?[['register','Inventory & STO register']]:[]),
  ];
  return <div className="ol-stock-control">
