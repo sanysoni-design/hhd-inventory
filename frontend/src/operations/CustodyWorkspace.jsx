@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Package, RefreshCw, ScanLine, ShieldAlert, Smartphone, Users, Wrench } from 'lucide-react';
 import { operationsApi } from './operationsApi.js';
 
@@ -27,6 +27,42 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    if (!cameraOpen) return undefined;
+    let active = true;
+    let stream = null;
+    let frame = null;
+    const close = () => {
+      if (frame) cancelAnimationFrame(frame);
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+    const start = async () => {
+      try {
+        if (!('BarcodeDetector' in window)) throw new Error('Camera barcode scanning is not supported in this browser. Use a USB/Bluetooth scanner or type the value.');
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires HTTPS and browser permission.');
+        const detector = new window.BarcodeDetector({ formats: ['code_128','code_39','ean_13','ean_8','qr_code','upc_a','upc_e','itf'] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
+        if (!active) { stream.getTracks().forEach((track) => track.stop()); return; }
+        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+        const scan = async () => {
+          if (!active || !videoRef.current) return;
+          try {
+            const found = await detector.detect(videoRef.current);
+            if (found?.[0]?.rawValue) { setScanValue(found[0].rawValue); setCameraOpen(false); return; }
+          } catch (e) { setCameraError(e.message || 'Unable to read barcode.'); }
+          if (active) frame = requestAnimationFrame(scan);
+        };
+        scan();
+      } catch (e) { setCameraError(e.message || 'Camera could not be started.'); setCameraOpen(false); }
+    };
+    start();
+    return () => { active = false; close(); };
+  }, [cameraOpen]);
 
   const refreshSummary = useCallback(async () => {
     if (!site || !canView) return;
@@ -57,7 +93,7 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
       setSession(result);
       await refreshSessionDevices(result.id);
       await refreshSummary();
-      setNotice(`Shift ${shift} custody session is open. Scan eligible HHD IMEIs.`);
+      setNotice(`Shift ${shift} verification session is open. Scan eligible HHD IMEIs.`);
     } catch (e) {
       setError(e.message || 'Unable to start shift custody.');
     } finally { setBusy(false); }
@@ -71,7 +107,7 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
       const result = await operationsApi.closeCustodySession(session.id);
       setSession((current) => ({ ...current, status: result.status, closed_at: result.closed_at }));
       try { await Promise.all([refreshSessionDevices(session.id), refreshSummary()]); } catch { /* The close RPC has already committed. */ }
-      setNotice('Shift session closed. All HHDs in this session have completed Asset Manager takeover.');
+      setNotice('Shift verification session closed. Any HHD handed to a GC/TL has been returned to Operations by Asset Manager.');
       if (onRefresh) await onRefresh();
     } catch (e) {
       setError(e.message || 'Shift session could not be closed.');
@@ -86,7 +122,7 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
       const result = await operationsApi.collectCustodyDevice(site, session.id, scanValue.trim());
       setScanValue('');
       try { await Promise.all([refreshSessionDevices(session.id), refreshSummary()]); } catch { /* Collection has already committed. */ }
-      setNotice(`${result.serial} collected into Shift ${session.shift_code} custody.`);
+      setNotice(`${result.serial} verified for Shift ${session.shift_code}. No device assignment or holder change was created.`);
       if (onRefresh) await onRefresh();
     } catch (e) {
       setError(e.message || 'HHD collection was rejected.');
@@ -101,12 +137,12 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
     {canView && <div className="ol-metric-grid">
       <Stat label="With GC / TL" value={summary.with_gc} icon={Users} tone="violet" detail="Active GC/TL custody"/>
       <Stat label="With Operations" value={summary.with_ops} icon={Wrench} tone="amber" detail="Non-deployable or exception stock"/>
-      <Stat label="Custody pending" value={summary.custody_pending} icon={Smartphone} tone="blue" detail="With a Custodian, not yet handed over"/>
+      <Stat label="Verified, not handed over" value={summary.custody_pending} icon={Smartphone} tone="blue" detail="Custodian scan recorded; no holder change"/>
       <Stat label="Ready to deploy" value={summary.ready_to_deploy} icon={CheckCircle2} tone="blue" detail="STO received or AM takeover completed"/>
     </div>}
 
     {canCollect && <section className="ol-panel">
-      <header className="ol-panel-head"><div><h3>Take Custody</h3><p>Select a shift for your custody session. The same Custodian can open separate sessions for A, B and C; no process allocation or quantity limit applies.</p></div></header>
+      <header className="ol-panel-head"><div><h3>Verify HHD presence</h3><p>Scan with your own login to confirm physical HHD presence for this site, date and shift. Verification does not assign the device to you. Process-wise shift quantity limits are enforced separately.</p></div></header>
       {!session && <div className="ol-form-grid ol-form-compact">
         <label className="ol-field">Shift
           <select value={shift} onChange={(e) => setShift(e.target.value)}>
@@ -124,14 +160,16 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
         </div>
         {session.status === 'open' && <form className="ol-form-grid" onSubmit={collectDevice}>
           <label className="ol-field">Scan HHD IMEI / Asset Serial
-            <input autoFocus autoComplete="off" autoCapitalize="characters" spellCheck="false"
+            <div className="ol-custody-scan-row"><input autoFocus autoComplete="off" autoCapitalize="characters" spellCheck="false"
               value={scanValue} onChange={(e) => setScanValue(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); collectDevice(e); } }}
-              placeholder="Scan barcode using a USB / Bluetooth scanner or type IMEI" required/>
-            <small>Only a good and working HHD received through STO into Operations, or returned to Operations by Asset Manager, is eligible.</small>
+              placeholder="Scan barcode using a USB / Bluetooth scanner or type IMEI" required/><button type="button" className="ol-button ol-button-secondary" onClick={() => { setCameraError(''); setCameraOpen((value) => !value); }}><ScanLine size={15}/> Camera</button></div>
+            {cameraOpen && <div className="ol-camera-panel"><video ref={videoRef} muted playsInline/><small>Align the HHD barcode in the camera frame.</small><button type="button" onClick={() => setCameraOpen(false)}>Close scanner</button></div>}
+            {cameraError && <small className="ol-scan-error">{cameraError}</small>}
+            <small>Only a good and working HHD received through STO into Operations, or returned to Operations by Asset Manager, can be verified for this shift.</small>
           </label>
           <div className="ol-form-actions"><button className="ol-button ol-button-primary" type="submit" disabled={busy || !scanValue.trim()}>
-            <ScanLine size={16}/> {busy ? 'Validating…' : 'Validate & Take Custody'}
+            <ScanLine size={16}/> {busy ? 'Verifying…' : 'Verify HHD presence'}
           </button></div>
         </form>}
         {session.status === 'open' && <div className="ol-form-note">A device still held by the previous shift's GC/TL remains blocked until Asset Manager confirms takeover into Operations inventory.</div>}
@@ -143,26 +181,25 @@ export default function CustodyWorkspace({ site, profile, canCollect = false, ca
     </section>}
 
     {canView && <section className="ol-panel">
-      <header className="ol-panel-head"><div><h3>{session ? `Shift ${session.shift_code} scanned devices` : 'Custody inventory'}</h3><p>Live device status is derived from stock position, active assignment and HOTO transactions.</p></div>
+      <header className="ol-panel-head"><div><h3>{session ? `Shift ${session.shift_code} verified devices` : 'Custody inventory'}</h3><p>Verification events are separate from physical device holder and stock-position records.</p></div>
         <button className="ol-button ol-button-secondary" onClick={() => { refreshSummary().catch((e) => setError(e.message)); if (session?.id) refreshSessionDevices(session.id).catch((e) => setError(e.message)); }} disabled={busy}><RefreshCw size={14}/> Refresh</button>
       </header>
       {session && <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Model</th><th>Current status</th><th>Holder</th><th>Collected</th></tr></thead>
         <tbody>{devices.map((d) => {
-          const status = d.current_holder_type === 'offroll' ? 'With GC / TL'
-            : d.current_holder_type === 'onroll' ? 'Custody pending'
-            : d.stock_state === 'available' ? 'Ready to deploy / returned'
-            : human(d.stock_state || d.assignment_status);
-          return <tr key={d.assignment_id}><td className="ol-mono">{d.serial}</td><td className="ol-mono">{d.imei || '—'}</td>
+          const status = d.hoto_status === 'with_gc_tl' ? 'With GC / TL'
+            : d.hoto_status === 'returned_to_operations' ? 'Returned to Operations'
+            : 'Verified · Not handed over';
+          return <tr key={d.verification_event_id || d.serial}><td className="ol-mono">{d.serial}</td><td className="ol-mono">{d.imei || '—'}</td>
             <td>{d.make} {d.model}</td><td><span className={`ol-pill ${d.current_holder_type === 'offroll' ? 'ol-pill-violet' : d.current_holder_type === 'onroll' ? 'ol-pill-info' : 'ol-pill-success'}`}>{status}</span></td>
             <td>{d.current_holder_employee_id || 'Operations inventory'}</td><td>{when(d.assigned_at)}</td></tr>;
         })}</tbody></table>
-        {!devices.length && <div className="ol-empty"><Package size={24}/><strong>No HHDs scanned in this shift yet</strong><span>Scan an eligible HHD to start the custody record.</span></div>}
+        {!devices.length && <div className="ol-empty"><Package size={24}/><strong>No HHDs scanned in this shift yet</strong><span>Scan an eligible HHD to record physical presence for this shift.</span></div>}
       </div>}
       {!session && <div className="ol-form-note">Select a shift and start or resume the session to see its scanned devices. The same Custodian may open A, B and C sessions separately.</div>}
     </section>}
 
     {canView && <section className="ol-panel">
-      <header className="ol-panel-head"><div><h3>Shift-wise custody status</h3><p>Counts follow the shift recorded on each Custodian assignment and the latest Asset Manager return.</p></div></header>
+      <header className="ol-panel-head"><div><h3>Shift-wise custody status</h3><p>Counts reflect the latest HOTO holder state and Custodian verification trail.</p></div></header>
       <div className="ol-simple-table"><table><thead><tr><th>Shift</th><th>With GC / TL</th><th>With Operations</th><th>Custody pending</th><th>Ready to deploy</th></tr></thead>
         <tbody>{['A','B','C'].map((code) => { const row = summary.by_shift?.[code] || {}; return <tr key={code}><td><strong>Shift {code}</strong></td><td>{Number(row.with_gc || 0).toLocaleString('en-IN')}</td><td>{Number(row.with_ops || 0).toLocaleString('en-IN')}</td><td>{Number(row.custody_pending || 0).toLocaleString('en-IN')}</td><td>{Number(row.ready_to_deploy || 0).toLocaleString('en-IN')}</td></tr>; })}</tbody>
       </table></div>
