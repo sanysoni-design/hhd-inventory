@@ -13,7 +13,7 @@ const localDate = () => {
 const text = (value) => String(value ?? '').trim();
 const pretty = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, busy }) {
+function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, busy, autoOpen = true }) {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const inputRef = useRef(null);
@@ -23,7 +23,8 @@ function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, busy
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, [id]);
+    if (autoOpen) setCameraOpen(true);
+  }, [id, autoOpen]);
 
   useEffect(() => {
     if (!cameraOpen) return undefined;
@@ -316,7 +317,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         }
         setScreen('condition');
       } else if (action === 'takeover') {
-        setScreen('condition');
+        setScreen('takeover-holder');
       }
       clearMessages();
     } catch (error) {
@@ -324,6 +325,16 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const validateTakeoverHolder = (rawId) => {
+    const scannedId = text(rawId).toUpperCase();
+    const recordedId = text(currentHolder?.employee_id).toUpperCase();
+    if (!scannedId) return fail('Scan or enter the current GC / TL holder ID.');
+    if (!recordedId || scannedId !== recordedId) return fail('GC / TL ID does not match the current recorded HHD holder.');
+    setTargetScan(scannedId);
+    clearMessages();
+    setScreen('condition');
   };
 
   const submitTransaction = async () => {
@@ -366,10 +377,15 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         });
       }
       setSuccess({ ...result, flow, timestamp: result.performed_at || null, physical_condition: physical, functional_condition: functional });
-      setScreen('success');
       if (onComplete) {
         try { await onComplete(); } catch { /* HOTO committed; refresh errors must not report a failed transaction. */ }
       }
+      const completedFlow = flow;
+      setNotice(`${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
+      setWorker(null); setToWorker(null); setDevice(null); setCurrentHolder(null);
+      setWorkerScan(''); setDeviceScan(''); setTargetScan('');
+      setPhysical('good'); setFunctional('working'); setNotes(''); setDialog(null); setSuccess(null);
+      setScreen(completedFlow === 'handover' ? 'handover-worker' : 'device');
     } catch (error) {
       fail(error.message || 'HOTO transaction failed.');
     } finally {
@@ -377,10 +393,11 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     }
   };
 
-  const shiftSteps = flow === 'takeover' ? ['HHD', 'Condition'] : ['GC / TL', 'HHD', 'Condition'];
+  const shiftSteps = flow === 'takeover' ? ['HHD', 'GC / TL', 'Condition'] : ['GC / TL', 'HHD', 'Condition'];
   const activeStep = screen === 'handover-worker' ? 0
     : screen === 'handover-device' ? 1
     : screen === 'device' ? 0
+    : screen === 'takeover-holder' ? 1
     : screen === 'condition' ? shiftSteps.length - 1 : 0;
 
   const stepTitle = flow === 'takeover' ? 'TAKEOVER' : 'HANDOVER';
@@ -392,6 +409,10 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
 
   const backButton = (screenName, label = 'Back') => <button type="button" className="hw-back" onClick={() => { setScreen(screenName); clearMessages(); }}><ArrowLeft size={16}/>{label}</button>;
   const actionButton = (label, onClick, disabled = false) => <button type="button" className="hw-primary" onClick={onClick} disabled={busy || disabled}>{busy ? <RefreshCw className="hw-spin" size={17}/> : null}{label}<ArrowRight size={17}/></button>;
+  const processSwitch = <div className="hw-process-switch" aria-label="Change HOTO process">
+    <button type="button" className={flow === 'handover' ? 'active' : ''} onClick={() => startFlow('handover')} disabled={busy || !shift}>HANDOVER</button>
+    {canTakeover && <button type="button" className={flow === 'takeover' ? 'active' : ''} onClick={() => startFlow('takeover')} disabled={busy}>TAKEOVER</button>}
+  </div>;
 
   return <div className="hw-shell">
     <header className="hw-header">
@@ -445,6 +466,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       </section>}
 
       {screen === 'handover-worker' && <section className="hw-flow">
+        {processSwitch}
         <StepProgress steps={shiftSteps} active={activeStep}/>
         <div className="hw-step-toolbar">{backButton('process')}<span className="hw-chip">SHIFT {shift} · HANDOVER</span></div>
         <div className="hw-eyebrow">STEP 1 · IDENTIFY RECIPIENT</div>
@@ -457,6 +479,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       </section>}
 
       {screen === 'handover-device' && <section className="hw-flow">
+        {processSwitch}
         <StepProgress steps={shiftSteps} active={activeStep}/>
         <div className="hw-step-toolbar">{backButton('handover-worker')}<span className="hw-chip">SHIFT {shift} · HANDOVER</span></div>
         <div className="hw-eyebrow">STEP 2 · IDENTIFY DEVICE</div>
@@ -470,6 +493,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       </section>}
 
       {screen === 'device' && <section className="hw-flow">
+        {processSwitch}
         <StepProgress steps={shiftSteps} active={activeStep}/>
         <div className="hw-step-toolbar">{backButton('process')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">STEP 1 · IDENTIFY DEVICE</div>
@@ -482,7 +506,22 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       </section>}
 
 
+      {screen === 'takeover-holder' && <section className="hw-flow">
+        {processSwitch}
+        <StepProgress steps={shiftSteps} active={activeStep}/>
+        <div className="hw-step-toolbar">{backButton('device')}<span className="hw-chip">SHIFT {shift || 'PREVIOUS'} · TAKEOVER</span></div>
+        <div className="hw-eyebrow">STEP 2 · VERIFY CURRENT HOLDER</div>
+        <h1>Scan current GC / TL ID</h1>
+        <p className="hw-subtitle">Verify that the person returning this HHD matches its current recorded holder.</p>
+        <div className="hw-card">
+          <div className="hw-current-holder"><small>RECORDED HHD HOLDER</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'}</span></div>
+          <HotoScanField id="hoto-takeover-holder-id" label="GC / TL Employee ID" value={targetScan} onChange={setTargetScan} placeholder="Scan or enter current holder ID" onSubmit={() => validateTakeoverHolder(targetScan)} busy={busy}/>
+          {actionButton('Verify holder ID', () => validateTakeoverHolder(targetScan), !text(targetScan))}
+        </div>
+      </section>}
+
       {screen === 'condition' && <section className="hw-flow">
+        {processSwitch}
         <StepProgress steps={shiftSteps} active={activeStep}/>
         <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : 'device')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">FINAL STEP · DEVICE CONDITION</div>
