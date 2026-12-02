@@ -2,6 +2,11 @@ const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 const SESSION_KEY = 'hhd_operations_auth_v1';
 
+const localBusinessDate = () => {
+  const date = new Date();
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+};
+
 function config() {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the frontend environment.');
@@ -204,13 +209,10 @@ export const operationsApi = {
   getMyContext: () => rpc('hhd_get_my_context'),
   listSites: () => rpc('hhd_list_sites'),
   getSiteWorkspace: (siteCode) => rpc('hhd_get_site_workspace', { p_site_code: siteCode }),
-  listAllocations: (siteCode) => rpc('hhd_list_allocations', { p_site_code: siteCode }),
   listOffrollWorkers: (siteCode) => rpc('hhd_list_offroll_workers', { p_site_code: siteCode }),
   lookupOffrollWorker: (employeeId, siteCode) => rpc('hhd_lookup_offroll_worker', { p_employee_id: employeeId, p_site_code: siteCode }),
   getHrSyncRuns: (limit = 20) => rpc('hhd_get_hr_sync_runs', { p_limit: limit }),
-  listMyDevices: () => rpc('hhd_list_my_devices'),
   listEmployees: (siteCode) => rpc('hhd_admin_list_onroll_employees', { p_site_code: siteCode }),
-  listAllocatableEmployees: (siteCode) => rpc('hhd_list_allocatable_employees', { p_site_code: siteCode }),
   saveEmployee: (employee) => rpc('hhd_admin_upsert_onroll_employee', {
     p_employee_id: employee.employee_id,
     p_employee_name: employee.employee_name,
@@ -286,25 +288,15 @@ export const operationsApi = {
   resetUserPassword: (userId, password) => invoke('admin-manage-user', {
     action: 'reset_password', user_id: userId, password,
   }),
-  addAllocationQuantity: (allocation) => rpc('hhd_add_allocation_quantity', {
-    p_site_code: allocation.site_code,
-    p_employee_id: allocation.employee_id,
-    p_process: allocation.process,
-    p_additional_quantity: Number(allocation.additional_quantity),
-    p_reason: allocation.reason || null,
+  openCustodySession: (siteCode, shiftCode, workDate) => rpc('hhd_custody_open_session', {
+    p_site_code: siteCode, p_shift_code: shiftCode, p_work_date: workDate,
   }),
-  scanAssignDevice: (siteCode, allocationId, scanValue) => rpc('hhd_scan_assign_device', {
-    p_site_code: siteCode, p_allocation_id: allocationId, p_scan_value: scanValue,
+  collectCustodyDevice: (siteCode, sessionId, scanValue) => rpc('hhd_custodian_collect_device', {
+    p_site_code: siteCode, p_session_id: sessionId, p_scan_value: scanValue,
   }),
-  returnAssignedDevice: (serial, physicalCondition, functionalCondition, notes) => rpc('hhd_release_virtual_custodian_assignment', {
-    p_device_serial: serial,
-    p_physical_condition: physicalCondition,
-    p_functional_condition: functionalCondition,
-    p_notes: notes || null,
-  }),
-  listCustodianDeviceAssignments: (siteCode) => rpc('hhd_list_custodian_device_assignments', {
-    p_site_code: siteCode,
-  }),
+  listCustodySessionDevices: (sessionId) => rpc('hhd_custody_list_session_devices', { p_session_id: sessionId }),
+  getCustodyInventory: (siteCode) => rpc('hhd_custody_inventory_summary', { p_site_code: siteCode }),
+  closeCustodySession: (sessionId) => rpc('hhd_custody_close_session', { p_session_id: sessionId }),
   getDeviceConditionDashboard: (siteCode, fromDate, toDate, search = '', limit = 300) => rpc('hhd_get_device_condition_dashboard', {
     p_site_code: siteCode, p_from_date: fromDate, p_to_date: toDate,
     p_search: search || null, p_limit: limit,
@@ -313,7 +305,7 @@ export const operationsApi = {
     p_device_serial: row.device_serial,
     p_offroll_employee_id: row.offroll_employee_id,
     p_shift_code: row.shift_code,
-    p_shift_date: row.shift_date || new Date().toISOString().slice(0, 10),
+    p_shift_date: row.shift_date || localBusinessDate(),
     p_transaction_type: row.transaction_type || 'handover',
     p_notes: row.notes || null,
     p_physical_condition: row.physical_condition || 'good',
