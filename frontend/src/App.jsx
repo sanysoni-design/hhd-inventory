@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import OperationsWorkspace from './operations/OperationsWorkspace.jsx';
 import OperationsLiveWorkspace from './operations/OperationsLiveWorkspace.jsx';
+import ShiftCustodyPreview from './operations/ShiftCustodyPreview.jsx';
 import {
   LayoutDashboard, Inbox, ScanLine, Boxes, ClipboardList, Settings, RefreshCw, ShieldCheck,
   X, Search, Truck, CheckCircle2, AlertTriangle, User, MapPin, Trash2, Send, LogOut, Lock, Upload, Camera,
@@ -160,8 +161,10 @@ function LegacyApp() {
 // Keep the previous inventory interface available explicitly for rollback via ?legacy=1.
 export default function App() {
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const shiftPreview = params.get('shift-preview') === '1';
   const legacy = params.get('legacy') === '1';
   const preview = params.get('ops-ui') === 'preview';
+  if (shiftPreview) return <ShiftCustodyPreview />;
   if (legacy) return <LegacyApp />;
   if (preview) return <OperationsWorkspace />;
   return <OperationsLiveWorkspace />;
