@@ -21,6 +21,7 @@
 .hw-back{display:inline-flex;align-items:center;gap:6px;color:#5a7065;background:none;border:0;padding:7px 0;font-weight:750;font-size:12px;cursor:pointer}
 .hw-back:hover{color:#008a71}
 .hw-chip{display:inline-flex;align-items:center;justify-content:center;border-radius:20px;padding:7px 11px;background:#e7f4ee;color:#08775f;font-size:10px;font-weight:850;letter-spacing:.3px;white-space:nowrap}
+.hw-process-switch{display:flex;gap:7px;margin:0 0 15px}.hw-process-switch button{flex:1;min-height:35px;border:1px solid #dce7e1;border-radius:9px;background:#f2f7f4;color:#62766b;padding:8px 12px;font-size:10px;font-weight:850;letter-spacing:.45px;cursor:pointer}.hw-process-switch button.active{background:#e0f3e8;border-color:#008a71;color:#08744f}.hw-process-switch button:disabled{opacity:.45;cursor:not-allowed}
 .hw-progress{display:flex;gap:8px;margin:0 0 22px}
 .hw-progress-step{flex:1;min-width:0;position:relative;display:flex;align-items:center;gap:7px}
 .hw-progress-step:after{content:"";height:3px;background:#dce6e0;position:absolute;left:26px;right:0;top:11px;z-index:0}
