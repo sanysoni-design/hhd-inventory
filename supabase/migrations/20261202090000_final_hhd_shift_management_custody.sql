@@ -659,8 +659,17 @@ begin
       raise exception 'Only Shift % is active now. Refresh the shift window and try again.',v_shift_code;
     end if;
   else
-    v_shift_code:=upper(trim(coalesce(p_shift_code,'')));
-    if v_shift_code='' then raise exception 'Multiple shifts are active. Select the verification context shift.'; end if;
+    -- For an Asset Manager return, inherit the previous deployment shift when it is
+    -- still active. For a new STO receipt (no previous shift), the Custodian must choose.
+    if coalesce(v_pos.previous_deployment_shift_code,'')<>'' and exists(
+      select 1 from jsonb_array_elements(v_active) x
+      where x->>'code'=v_pos.previous_deployment_shift_code
+    ) then
+      v_shift_code:=v_pos.previous_deployment_shift_code;
+    else
+      v_shift_code:=upper(trim(coalesce(p_shift_code,'')));
+      if v_shift_code='' then raise exception 'Multiple shifts are active. Select the verification context shift.'; end if;
+    end if;
     if not exists(select 1 from jsonb_array_elements(v_active) x where x->>'code'=v_shift_code) then
       raise exception 'Selected verification shift is not currently active at this site';
     end if;
