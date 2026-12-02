@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowLeftRight, BadgeCheck, Boxes, Building2, CheckCircle2,
-  ChevronRight, Clock3, Download, FileClock, LayoutDashboard, ListChecks, LockKeyhole,
+  ChevronRight, Clock3, Download, FileClock, LayoutDashboard, LockKeyhole,
   LogOut, Menu, Package, RefreshCw, ScanLine, Search, ShieldCheck, Smartphone,
   Users, UserRoundPlus, Wrench, X,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import {
 } from './operationsApi.js';
 import './operations-live.css';
 import HotoWizard from './HotoWizard.jsx';
+import CustodyWorkspace from './CustodyWorkspace.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -28,7 +29,7 @@ function Panel({ title, subtitle, action, children, className = '' }) {
 }
 
 const ROLE_LABELS = {
-  site_lead: 'Allocator',
+  site_lead: 'Site Lead',
   assigned_employee: 'Custodian',
   operations_spoc: 'Asset Manager',
 };
@@ -120,10 +121,8 @@ export default function OperationsLiveWorkspace() {
   const [site, setSite] = useState('');
   const [page, setPage] = useState('overview');
   const [workspace, setWorkspace] = useState(null);
-  const [allocations, setAllocations] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [offrollWorkers, setOffrollWorkers] = useState([]);
-  const [myDevices, setMyDevices] = useState([]);
   const [users, setUsers] = useState([]);
   const [roleData, setRoleData] = useState({ roles: [], permissions: [], role_permissions: [] });
   const [hrRuns, setHrRuns] = useState([]);
@@ -149,8 +148,6 @@ export default function OperationsLiveWorkspace() {
   const [invitePassword, setInvitePassword] = useState('');
   const [invitePasswordConfirm, setInvitePasswordConfirm] = useState('');
   const [search, setSearch] = useState('');
-  const [allocationForm, setAllocationForm] = useState({ employee_id: '', process: '', quantity: 1, reason: '' });
-  const [scanForm, setScanForm] = useState({ allocation_id: '', scan_value: '' });
   const [userForm, setUserForm] = useState({ email: '', login_id: '', employee_id: '', full_name: '', role_code: 'assigned_employee', site_code: '', site_codes: [], designation: 'Lead', process: '', password: '' });
   const [roleForm, setRoleForm] = useState({ role_name: '', role_code: '', description: '', scope_type: 'assigned_sites' });
   const [selectedRole, setSelectedRole] = useState('site_lead');
@@ -166,9 +163,6 @@ export default function OperationsLiveWorkspace() {
   const can = useCallback((moduleCode, actionCode) => permissionRows.some((p) => p.module_code === moduleCode && p.action_code === actionCode && (p.site_code === '*' || p.site_code === site)), [permissionRows, site]);
   const isAdmin = currentRoles.some((r) => r.role_code === 'admin');
   const siteOptions = sites.map((s) => s.site_code);
-  const selectedEmployee = employees.find((e) => e.employee_id === allocationForm.employee_id);
-  const allocatableEmployees = employees.filter((e) => ['lead','srlead','seniorlead','am'].includes(String(e.designation || '').toLowerCase().replace(/[^a-z]/g, '')));
-  const activeAllocation = allocations.find((a) => a.id === scanForm.allocation_id) || allocations.find((a) => a.status === 'active');
   const selectedRoleGrants = useMemo(() => Object.fromEntries(roleData.role_permissions.filter((g) => g.role_code === selectedRole).map((g) => [g.permission_code, g])), [roleData, selectedRole]);
 
   const flash = (message, kind = 'success') => {
@@ -227,23 +221,14 @@ export default function OperationsLiveWorkspace() {
     try {
       const ws = await safe(() => operationsApi.getSiteWorkspace(siteCode), null);
       setWorkspace(ws);
-      const alloc = await safe(() => operationsApi.listAllocations(siteCode), []);
-      setAllocations(Array.isArray(alloc) ? alloc : []);
       if (can('admin_employees', 'view')) {
         const emp = await safe(() => operationsApi.listEmployees(siteCode), []);
-        setEmployees(Array.isArray(emp) ? emp : []);
-      } else if (can('distribution', 'view')) {
-        const emp = await safe(() => operationsApi.listAllocatableEmployees(siteCode), []);
         setEmployees(Array.isArray(emp) ? emp : []);
       } else setEmployees([]);
       if (can('hoto', 'view') || can('hoto', 'create') || can('hoto', 'acknowledge') || can('hoto', 'swap')) {
         const workers = await safe(() => operationsApi.listOffrollWorkers(siteCode), []);
         setOffrollWorkers(Array.isArray(workers) ? workers : []);
       } else setOffrollWorkers([]);
-      if (can('employee_collection', 'view')) {
-        const my = await safe(() => operationsApi.listMyDevices(), []);
-        setMyDevices(Array.isArray(my) ? my : []);
-      } else setMyDevices([]);
       if (isAdmin || can('admin_users', 'view')) {
         const u = await safe(() => operationsApi.listUsers(isAdmin ? '*' : siteCode), []);
         setUsers(Array.isArray(u) ? u : []);
@@ -353,54 +338,11 @@ export default function OperationsLiveWorkspace() {
 
   const logout = async () => {
     await signOut();
-    setSession(null); setContext(null); setWorkspace(null); setAllocations([]); setPage('overview');
+    setSession(null); setContext(null); setWorkspace(null); setPage('overview');
     setNotice('Signed out.'); setError('');
   };
 
   const refresh = () => loadSiteData(site);
-
-  const saveAllocation = async (e) => {
-    e.preventDefault();
-    if (!selectedEmployee) return flash('Select an active on-roll employee at this site.', 'error');
-    try {
-      const existing = allocations.find((a) => a.employee_id === selectedEmployee.employee_id && a.process?.toLowerCase() === allocationForm.process.trim().toLowerCase() && a.status === 'active');
-      const result = await operationsApi.createOrAdjustAllocation({
-        site_code: site, employee_id: selectedEmployee.employee_id, process: allocationForm.process.trim(),
-        authorized_quantity: Number(allocationForm.quantity), reason: allocationForm.reason,
-        expected_version: existing?.version ?? null,
-      });
-      flash(`Allocation saved. ${result.pending_quantity} device collection(s) pending.`);
-      setAllocationForm({ employee_id: '', process: '', quantity: 1, reason: '' });
-      await loadSiteData(site);
-    } catch (e2) { flash(e2.message || 'Allocation could not be saved.', 'error'); }
-  };
-
-  const scanAssign = async (e) => {
-    e.preventDefault();
-    if (!activeAllocation) return flash('No active employee allocation found.', 'error');
-    try {
-      const result = await operationsApi.scanAssignDevice(site, activeAllocation.id, scanForm.scan_value.trim());
-      flash(`${result.serial} assigned to ${result.employee_id}. ${result.pending_quantity} collection(s) remaining.`);
-      setScanForm((x) => ({ ...x, scan_value: '' }));
-      await loadSiteData(site);
-    } catch (e2) { flash(e2.message || 'Device assignment failed.', 'error'); }
-  };
-
-  const returnDevice = async (serial) => {
-    const physical = window.prompt('Physical condition: enter Good or Damaged', 'Good');
-    if (!physical) return;
-    const functional = window.prompt('Functional condition: enter Working or Not Working', 'Working');
-    if (!functional) return;
-    const map = (v, allowed) => allowed.find((x) => x.toLowerCase() === v.trim().toLowerCase());
-    const p = map(physical, ['good', 'damaged']); const f = map(functional, ['working', 'not_working']);
-    if (!p || !f) return flash('Condition not recognized. Use Good/Damaged and Working/Not Working.', 'error');
-    const notes = window.prompt('Return note (optional)', '') || '';
-    try {
-      const result = await operationsApi.returnAssignedDevice(serial, p, f, notes);
-      flash(`${serial} returned. New stock state: ${result.stock_state}.`);
-      await loadSiteData(site);
-    } catch (e) { flash(e.message || 'Device return failed.', 'error'); }
-  };
 
   const createUser = async (e) => {
     e.preventDefault();
@@ -525,8 +467,7 @@ export default function OperationsLiveWorkspace() {
   const nav = useMemo(() => {
     const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
-    if (can('distribution', 'view') || can('distribution', 'create') || can('employee_collection', 'view')) items.push({ id: 'allocations', label: 'Quantity allocations', icon: ListChecks });
-    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign')) items.push({ id: 'my-devices', label: 'My devices & collection', icon: Smartphone });
+    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge')) items.push({ id: 'custody', label: 'Take Custody & Inventory', icon: ScanLine });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
     if (can('admin_users', 'view') || can('admin_users', 'create')) items.push({ id: 'users', label: 'Users & IDs', icon: UserRoundPlus });
@@ -540,7 +481,6 @@ export default function OperationsLiveWorkspace() {
 
   useEffect(() => { if (!nav.some((n) => n.id === page)) setPage('overview'); }, [nav, page]);
 
-  const filteredAllocations = allocations.filter((a) => `${a.employee_name} ${a.employee_id} ${a.process} ${a.id}`.toLowerCase().includes(search.toLowerCase()));
   const summary = workspace?.summary || {};
   const primaryRoleName = roleName(primaryRole || roleAssignments[0]?.role_code);
 
@@ -605,14 +545,15 @@ export default function OperationsLiveWorkspace() {
       {page === 'overview' && <>
         <div className="ol-welcome"><div><span className="ol-eyebrow">SITE WORKSPACE</span><h2>{site || 'No site assigned'}</h2><p>Authenticated as {primaryRoleName}. Only assigned site and record permissions are available.</p></div><Pill tone="info">{currentRoles.map((r) => roleLabel(r)).join(' / ') || 'No role'}</Pill></div>
         <div className="ol-metric-grid">
-          <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working + unallocated" icon={Boxes} tone="blue"/>
+          <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working and cleared for shift custody" icon={Boxes} tone="blue"/>
           <Metric title="Assigned devices" value={fmt(summary.assigned)} note="Primary on-roll assignments" icon={Smartphone} tone="violet"/>
           <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
         <div className="ol-two-col">
-          <Panel title="Allocation progress" subtitle="Authorized quantity versus physically collected IMEIs">
-            <div className="ol-simple-table"><table><thead><tr><th>Employee</th><th>Process</th><th>Authorized</th><th>Collected</th><th>Pending</th></tr></thead><tbody>{(workspace?.allocations || []).slice(0, 8).map((a) => <tr key={a.id}><td><strong>{a.employee_name}</strong><small>{a.employee_id}</small></td><td>{a.process}</td><td>{a.authorized_quantity}</td><td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td></tr>)}</tbody></table>{!(workspace?.allocations || []).length && <Empty title="No allocations found" detail="Site allocations will appear here once created."/>}</div>
+          <Panel title="Shift custody control" subtitle="HHDs move from Operations stock to Custodian, then GC/TL, and back to Operations through verified HOTO.">
+            <div className="ol-form-note">No quantity custody assignment or process entitlement is required. A new HHD is eligible after successful STO receipt into Operations. A returned HHD is eligible again only after Asset Manager takeover is confirmed.</div>
+            <div className="ol-shortcuts">{nav.filter((n) => ['custody','hoto','sto','movement'].includes(n.id)).map((n) => { const Icon = n.icon; return <button key={n.id} onClick={() => setPage(n.id)}><Icon size={18}/><span>{n.label}</span><ChevronRight size={15}/></button>; })}</div>
           </Panel>
           <Panel title="Site controls" subtitle="Fast access to common operations">
             <div className="ol-shortcuts">{nav.filter((n) => n.id !== 'overview').slice(0, 6).map((n) => { const Icon = n.icon; return <button key={n.id} onClick={() => setPage(n.id)}><Icon size={18}/><span>{n.label}</span><ChevronRight size={15}/></button>; })}</div>
@@ -627,50 +568,27 @@ export default function OperationsLiveWorkspace() {
         </Panel>
       </>}
 
-      {page === 'allocations' && <>
-        {can('distribution', 'create') && <Panel title="Create quantity entitlement" subtitle="Allocator authorizes quantity only. IMEIs are selected later by the assigned employee at physical collection.">
-          <form className="ol-form-grid" onSubmit={saveAllocation}>
-            <Field label="On-roll employee"><select value={allocationForm.employee_id} onChange={(e) => { const emp = employees.find((x) => x.employee_id === e.target.value); setAllocationForm((f) => ({ ...f, employee_id: e.target.value, process: emp?.process || f.process })); }} required><option value="">Select active employee</option>{allocatableEmployees.map((e) => <option key={e.employee_id} value={e.employee_id}>{e.employee_name} · {e.employee_id} · {e.designation}</option>)}</select></Field>
-            <Field label="Process"><input value={allocationForm.process} onChange={(e) => setAllocationForm({ ...allocationForm, process: e.target.value })} placeholder="Inbound / Outbound / Processing" required/></Field>
-            <Field label="Authorized quantity"><input type="number" min="1" step="1" value={allocationForm.quantity} onChange={(e) => setAllocationForm({ ...allocationForm, quantity: e.target.value })} required/></Field>
-            <Field label="Adjustment reason (mandatory for reduction)"><input value={allocationForm.reason} onChange={(e) => setAllocationForm({ ...allocationForm, reason: e.target.value })} placeholder="Operational requirement / reduction reason"/></Field>
-            <div className="ol-form-actions"><Button type="submit" disabled={busy || !allocationForm.employee_id}>Save quantity allocation</Button></div>
-          </form>
-          {selectedEmployee && <div className="ol-form-note">Selected: {selectedEmployee.employee_name} · {selectedEmployee.designation} · {selectedEmployee.site_code}. The Allocator does not choose IMEI numbers.</div>}
-        </Panel>}
-        <Panel title="Site allocation register" subtitle="Allocated quantity, collected IMEIs and pending collection count.">
-          <div className="ol-toolbar"><Search size={16}/><input placeholder="Search employee, ID or process" value={search} onChange={(e) => setSearch(e.target.value)}/></div>
-          <div className="ol-simple-table"><table><thead><tr><th>Employee</th><th>Employee ID</th><th>Designation</th><th>Process</th><th>Authorized</th><th>Collected</th><th>Pending</th><th>Version</th></tr></thead><tbody>{filteredAllocations.map((a) => <tr key={a.id}><td><strong>{a.employee_name}</strong></td><td className="ol-mono">{a.employee_id}</td><td>{a.designation}</td><td>{a.process}</td><td>{a.authorized_quantity}</td><td>{a.collected_quantity}</td><td><Pill tone={a.pending_quantity ? 'warning' : 'success'}>{a.pending_quantity}</Pill></td><td>{a.version}</td></tr>)}</tbody></table>{!filteredAllocations.length && <Empty title="No allocations" detail="No allocation records match this site or search."/>}</div>
-        </Panel>
-      </>}
+      {page === 'custody' && <CustodyWorkspace
+        site={site}
+        profile={profile}
+        canCollect={can('employee_collection', 'scan_assign')}
+        canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge')}
+        onRefresh={() => loadSiteData(site)}
+      />}
 
-      {page === 'my-devices' && <>
-        {can('employee_collection', 'scan_assign') && <Panel title="Physical device collection" subtitle={`Signed in as ${profile?.full_name} · Employee ID ${profile?.employee_id || 'not linked'}. Your login identity is the employee validation.`}>
-          <form className="ol-scan-row" onSubmit={scanAssign}>
-            <Field label="Your active allocation"><select value={scanForm.allocation_id || activeAllocation?.id || ''} onChange={(e) => setScanForm({ ...scanForm, allocation_id: e.target.value })}><option value="">Select allocation</option>{allocations.filter((a) => a.status === 'active').map((a) => <option key={a.id} value={a.id}>{a.process} · {a.collected_quantity}/{a.authorized_quantity} collected</option>)}</select></Field>
-            <Field label="Scan HHD IMEI or asset serial"><ScanInput value={scanForm.scan_value} onChange={(value) => setScanForm((x) => ({ ...x, scan_value: value }))} placeholder="Scan barcode or type Serial / IMEI" required/></Field>
-            <Button type="submit" disabled={busy || !scanForm.scan_value.trim() || !(scanForm.allocation_id || activeAllocation?.id)}><ScanLine size={16}/> Assign scanned HHD</Button>
-          </form>
-          <div className="ol-form-note">The server checks your active login, site, allocation limit, asset position, condition and duplicate assignment in one database transaction.</div>
-        </Panel>}
-        <Panel title="My assigned HHDs" subtitle="Your primary employee assignments. A temporary TL/GC shift holder does not overwrite your primary assignment.">
-          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Model</th><th>Current shift holder</th><th>Condition</th><th>Return</th></tr></thead><tbody>{myDevices.map((d) => <tr key={d.assignment_id}><td className="ol-mono">{d.serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{d.make} {d.model}</td><td>{d.current_holder_type === 'offroll' ? <Pill tone="violet">TL/GC: {d.current_holder_employee_id}</Pill> : 'Primary custodian'}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td><td><Button tone="secondary" onClick={() => returnDevice(d.serial)} disabled={d.current_holder_type === 'offroll'}>Return</Button></td></tr>)}</tbody></table>{!myDevices.length && <Empty title="No assigned devices" detail="Your scanned IMEI assignments will appear here."/>}</div>
-        </Panel>
-      </>}
+      {page === 'hoto' && <HotoWizard site={site} canTakeover={can('hoto', 'acknowledge')} onComplete={() => loadSiteData(site)} />}
 
-      {page === 'hoto' && <HotoWizard site={site} onComplete={() => loadSiteData(site)} />}
-
-      {page === 'employees' && can('admin_employees', 'view') && <Panel title="On-roll employee master" subtitle="Only active employees with an individual application login can receive allocations.">
+      {page === 'employees' && can('admin_employees', 'view') && <Panel title="On-roll employee master" subtitle="Maintain active on-roll identities used for Custodian access.">
         {can('admin_employees', 'create') && <form className="ol-form-grid ol-form-compact" onSubmit={createEmployee}>
           <Field label="Employee ID"><input value={employeeForm.employee_id} onChange={(e) => setEmployeeForm({ ...employeeForm, employee_id: e.target.value.toUpperCase() })} required/></Field>
           <Field label="Employee name"><input value={employeeForm.employee_name} onChange={(e) => setEmployeeForm({ ...employeeForm, employee_name: e.target.value })} required/></Field>
           <Field label="Site"><select value={employeeForm.site_code || site} onChange={(e) => setEmployeeForm({ ...employeeForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
-          <Field label="Designation"><select value={employeeForm.designation} onChange={(e) => setEmployeeForm({ ...employeeForm, designation: e.target.value })}><option>Lead</option><option>Sr. Lead</option><option>AM</option><option>Asset Manager</option><option>Allocator</option></select></Field>
+          <Field label="Designation"><select value={employeeForm.designation} onChange={(e) => setEmployeeForm({ ...employeeForm, designation: e.target.value })}><option>Lead</option><option>Sr. Lead</option><option>AM</option><option>Asset Manager</option><option>Site Lead</option></select></Field>
           <Field label="Process"><input value={employeeForm.process} onChange={(e) => setEmployeeForm({ ...employeeForm, process: e.target.value })}/></Field>
           <Field label="Work email"><input type="email" value={employeeForm.email} onChange={(e) => setEmployeeForm({ ...employeeForm, email: e.target.value })}/></Field>
           <div className="ol-form-actions"><Button type="submit">Save employee master</Button></div>
         </form>}
-        <div className="ol-simple-table"><table><thead><tr><th>Employee ID</th><th>Name</th><th>Designation</th><th>Process</th><th>Site</th><th>Status</th><th>Login linked</th></tr></thead><tbody>{employees.map((e) => <tr key={e.employee_id}><td className="ol-mono">{e.employee_id}</td><td>{e.employee_name}</td><td>{e.designation}</td><td>{e.process || '—'}</td><td>{e.site_code}</td><td><Pill tone={e.employment_status === 'active' ? 'success' : 'warning'}>{human(e.employment_status)}</Pill></td><td>{e.linked_user_id ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!employees.length && <Empty title="No employee records" detail="Add or provision an on-roll employee account to start allocation."/>}</div>
+        <div className="ol-simple-table"><table><thead><tr><th>Employee ID</th><th>Name</th><th>Designation</th><th>Process</th><th>Site</th><th>Status</th><th>Login linked</th></tr></thead><tbody>{employees.map((e) => <tr key={e.employee_id}><td className="ol-mono">{e.employee_id}</td><td>{e.employee_name}</td><td>{e.designation}</td><td>{e.process || '—'}</td><td>{e.site_code}</td><td><Pill tone={e.employment_status === 'active' ? 'success' : 'warning'}>{human(e.employment_status)}</Pill></td><td>{e.linked_user_id ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!employees.length && <Empty title="No employee records" detail="Add or provision an on-roll employee account before enabling Custodian access."/>}</div>
       </Panel>}
 
       {page === 'users' && (can('admin_users', 'view') || can('admin_users', 'create') || can('admin_users', 'update')) && <>
@@ -731,7 +649,7 @@ export default function OperationsLiveWorkspace() {
         </Panel>}
         <Panel title="Detailed permission matrix" subtitle="Permission changes are saved to PostgreSQL and enforced again by database functions.">
           <div className="ol-toolbar"><label>Role<select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>{roleData.roles.filter((r) => isAdmin || r.role_code !== 'admin').map((r) => <option key={r.role_code} value={r.role_code}>{roleName(r.role_code)}</option>)}</select></label></div>
-          <div className="ol-permission-groups">{roleData.permissions.map((p) => {
+          <div className="ol-permission-groups">{roleData.permissions.filter((p) => p.module_code !== 'distribution').map((p) => {
             const grant = selectedRoleGrants[p.permission_code] || { permission_code: p.permission_code, is_allowed: false, data_scope: 'assigned_sites' };
             return <div className="ol-permission-row" key={p.permission_code}><div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} — {p.description}</small></div><label className="ol-toggle"><input type="checkbox" checked={!!grant.is_allowed} onChange={(e) => savePermission(grant, e.target.checked, grant.data_scope)} disabled={!can('admin_roles', 'manage_permissions')}/><span/></label><select value={grant.data_scope || 'assigned_sites'} onChange={(e) => savePermission(grant, !!grant.is_allowed, e.target.value)} disabled={!grant.is_allowed || !can('admin_roles', 'manage_permissions')}><option value="own">Own records</option><option value="assigned_sites">Assigned sites</option><option value="all_sites">All sites</option></select></div>;
           })}</div>
@@ -799,7 +717,7 @@ export default function OperationsLiveWorkspace() {
 
       {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological, append-only movement and condition history for each device.">
         <div className="ol-toolbar"><Search size={16}/><ScanInput value={search} onChange={setSearch} placeholder="Scan or search Serial / IMEI / event / reference"/><Button tone="secondary" onClick={async () => { const rows = await operationsApi.listDeviceMovements(site, search, 300); setMovementRows(Array.isArray(rows) ? rows : []); }} disabled={busy}>Search ledger</Button></div>
-        <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.filter((m) => `${m.device_serial} ${m.imei_number} ${m.event_type} ${m.reference_id} ${m.notes}`.toLowerCase().includes(search.toLowerCase())).map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && <Empty title="No movement history" detail="Device movements will appear after reconciliation, allocation, return, HOTO or STO transactions."/>}</div>
+        <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.filter((m) => `${m.device_serial} ${m.imei_number} ${m.event_type} ${m.reference_id} ${m.notes}`.toLowerCase().includes(search.toLowerCase())).map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && <Empty title="No movement history" detail="Device movements will appear after reconciliation, Custodian collection, HOTO or STO transactions."/>}</div>
       </Panel>}
 
       <footer className="ol-footer"><span>HHD Control · Release 2</span><span>Backend authorization active · {site}</span></footer>
