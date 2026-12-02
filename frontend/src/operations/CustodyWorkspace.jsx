@@ -92,7 +92,6 @@ export default function CustodyWorkspace({
   }, [refresh]);
 
   const activeShifts = shiftInfo?.active_shifts || [];
-  const shiftSelectionRequired = activeShifts.length > 1 && !selectedShift;
   const act = async (fn, successMessage) => {
     setBusy(true); setError(''); setNotice('');
     let result;
@@ -208,7 +207,7 @@ export default function CustodyWorkspace({
             {activeShifts.map((s) => <option key={s.code} value={s.code}>Shift {s.code} · {s.start}–{s.end}</option>)}
           </select>
         </label>
-        <div className="ol-form-note">Verification context is recorded separately from the HOTO deployment shift. At 14:00–17:00, select A or B.</div>
+        <div className="ol-form-note">Verification context is separate from deployment shift. At overlap, a returned HHD inherits its previous shift if active; a new STO receipt requires you to select A or B.</div>
       </div>
     </section>}
 
