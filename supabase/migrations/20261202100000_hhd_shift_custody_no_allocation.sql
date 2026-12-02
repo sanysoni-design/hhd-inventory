@@ -508,6 +508,7 @@ CREATE OR REPLACE FUNCTION public.hhd_hoto_record_transfer(p_device_serial text,
 AS $function$
 declare
   v_actor uuid:=auth.uid();
+  v_actor_employee_id text;
   v_serial text;
   v_assignment public.device_assignments%rowtype;
   v_pos public.device_stock_positions%rowtype;
@@ -524,6 +525,7 @@ declare
   v_matches integer;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
+  select employee_id into v_actor_employee_id from public.app_users where user_id=v_actor and account_status='active';
   if p_transaction_type not in ('handover','mid_shift_swap') then raise exception 'Only handover or mid-shift swap can issue an HHD'; end if;
   if p_shift_code not in ('A','B','C') then raise exception 'Shift must be A, B or C'; end if;
   if p_physical_condition<>'good' or p_functional_condition<>'working' then
@@ -562,9 +564,17 @@ begin
 
   if p_transaction_type='handover' then
     if v_pos.current_holder_type='offroll' then raise exception 'Device is currently held by another GC / TL. Use Mid-shift Swap'; end if;
-    if not (v_pos.owner_department='operations' and v_pos.stock_state='available'
-       and v_pos.current_holder_type is null and v_pos.current_holder_employee_id is null) then
-      raise exception 'Handover requires an unheld HHD in Available Operations inventory';
+    if not (
+       (v_pos.owner_department='operations' and v_pos.stock_state='available'
+        and v_pos.current_holder_type is null and v_pos.current_holder_employee_id is null)
+       or
+       (v_pos.owner_department='operations' and v_pos.stock_state='assigned'
+        and v_pos.current_holder_type='onroll'
+        and upper(v_pos.current_holder_employee_id)=upper(v_assignment.employee_id)
+        and v_assignment.custody_session_id is not null
+        and upper(coalesce(v_actor_employee_id,''))=upper(v_assignment.employee_id))
+    ) then
+      raise exception 'Handover requires available Operations stock or the logged-in Custodian''s active shift-custody assignment';
     end if;
   else
     if v_pos.owner_department<>'operations' or v_pos.stock_state<>'assigned'
@@ -655,6 +665,18 @@ begin
   ) returning id into v_hoto_id;
 
   update public.device_stock_positions set last_reference_id=v_hoto_id::text where device_serial=v_serial;
+  if v_assignment.custody_session_id is not null then
+    insert into public.hhd_custody_events(
+      device_serial,site_code,session_id,assignment_id,event_type,actor_user_id,
+      from_employee_id,to_employee_id,reference_type,reference_id,
+      physical_condition,functional_condition,metadata
+    ) values(
+      v_serial,p_site_code,v_assignment.custody_session_id,v_assignment.id,'handover_to_gc',v_actor,
+      v_assignment.employee_id,v_worker_id,'hoto',v_hoto_id::text,
+      p_physical_condition,p_functional_condition,
+      jsonb_build_object('worker_type',v_worker_type,'shift_code',p_shift_code)
+    );
+  end if;
 
   insert into public.device_movement_ledger(
     device_serial,event_type,from_department,to_department,from_holder_type,from_holder_id,
@@ -1284,6 +1306,17 @@ end;
 $function$
 
 revoke all on function public.hhd_custody_close_session(uuid) from public,anon;
+grant execute on function public.hhd_custody_close_session(uuid) to authenticated;
+
+revoke all on function public.hhd_custody_open_session(text,text,date) from public,anon;
+revoke all on function public.hhd_custodian_collect_device(text,uuid,text) from public,anon;
+revoke all on function public.hhd_custody_list_session_devices(uuid) from public,anon;
+revoke all on function public.hhd_custody_inventory_summary(text) from public,anon;
+revoke all on function public.hhd_custody_close_session(uuid) from public,anon;
+grant execute on function public.hhd_custody_open_session(text,text,date) to authenticated;
+grant execute on function public.hhd_custodian_collect_device(text,uuid,text) to authenticated;
+grant execute on function public.hhd_custody_list_session_devices(uuid) to authenticated;
+grant execute on function public.hhd_custody_inventory_summary(text) to authenticated;
 grant execute on function public.hhd_custody_close_session(uuid) to authenticated;
 
 commit;
