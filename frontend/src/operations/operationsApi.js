@@ -351,6 +351,7 @@ export const operationsApi = {
   }),
   listHotoTransactions: (siteCode, limit = 100) => rpc('hhd_list_hoto_transactions', { p_site_code: siteCode, p_limit: limit }),
   reconcileOpeningPositions: (rows, reason) => rpc('hhd_admin_reconcile_device_positions', { p_rows: rows, p_reason: reason }),
+  reconcileOpeningPositionsWithResults: (rows, reason) => rpc('hhd_admin_reconcile_device_positions_with_results', { p_rows: rows, p_reason: reason }),
   reconcileOpeningPosition: (row) => rpc('hhd_admin_reconcile_device_position', {
     p_device_serial: row.device_serial,
     p_site_code: row.site_code,
