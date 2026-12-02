@@ -30,7 +30,7 @@ function Panel({ title, subtitle, action, children, className = '' }) {
 }
 
 const ROLE_LABELS = {
-  site_lead: 'Site Lead',
+  site_lead: 'Allocator',
   assigned_employee: 'Custodian',
   operations_spoc: 'Asset Manager',
 };
