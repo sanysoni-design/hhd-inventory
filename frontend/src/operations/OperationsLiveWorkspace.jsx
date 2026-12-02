@@ -12,6 +12,7 @@ import {
 import './operations-live.css';
 import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
+import BulkOpeningStockUpload from './BulkOpeningStockUpload.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -738,6 +739,8 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save audited opening position</Button></div>
         </form>
         <div className="ol-form-note">The form refuses to overwrite an asset with an active device custody assignment. Opening reconciliation cannot move an existing HHD into Site IT; Site IT receipts must be completed against an approved STO.</div>
+        <div className="ol-bulk-divider"><span>OR RECONCILE A BATCH</span></div>
+        <BulkOpeningStockUpload site={site} siteOptions={siteOptions} onComplete={() => loadSiteData(site)} />
       </Panel>}
 
 
