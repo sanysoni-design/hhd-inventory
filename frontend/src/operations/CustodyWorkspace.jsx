@@ -116,7 +116,6 @@ export default function CustodyWorkspace({
     e.preventDefault();
     if (!verifyScan.trim()) return setError('Scan HHD IMEI / Serial first.');
     if (!activeShifts.length) return setError('No shift is active according to the server clock. Refresh and retry.');
-    if (shiftSelectionRequired || !selectedShift) return setError('Select one of the active shifts before verification.');
     const result = await act(() => operationsApi.verifyCustodianHhd(site, verifyScan.trim(), selectedShift, verifyNotes),
       (r) => r.status === 'already_verified'
         ? `${r.serial} is already verified — Ready to Deploy. No duplicate verification was created.`
@@ -217,7 +216,7 @@ export default function CustodyWorkspace({
       <form className="ol-form-grid" onSubmit={verify}>
         <Field label="Scan HHD IMEI / Asset Serial"><ScanInput value={verifyScan} onChange={setVerifyScan} placeholder="Scan HHD barcode using USB / Bluetooth scanner" required/></Field>
         <Field label="Verification remarks (optional)"><input value={verifyNotes} onChange={(e) => setVerifyNotes(e.target.value)} placeholder="Physical check / observed condition"/></Field>
-        <div className="ol-form-actions"><Button type="submit" disabled={busy || !verifyScan.trim() || !selectedShift || !activeShifts.length}><ScanLine size={16}/> {busy ? 'Verifying…' : 'Verify physical presence'}</Button></div>
+        <div className="ol-form-actions"><Button type="submit" disabled={busy || !verifyScan.trim() || !activeShifts.length}><ScanLine size={16}/> {busy ? 'Verifying…' : 'Verify physical presence'}</Button></div>
       </form>
       <div className="ol-form-note">A duplicate scan returns “Already verified — Ready to Deploy” without another event. Devices with an active GC/TL assignment or a damaged condition are rejected.</div>
     </Panel>}
