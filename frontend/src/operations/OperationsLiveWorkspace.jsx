@@ -630,7 +630,7 @@ export default function OperationsLiveWorkspace() {
       {page === 'custody' && <CustodyWorkspace
         site={site}
         profile={profile}
-        canCollect={can('employee_collection', 'scan_assign')}
+        canCollect={currentRoles.some((r) => r.role_code === 'assigned_employee')}
         canView={can('employee_collection', 'view') || can('inventory', 'view') || can('hoto', 'acknowledge') || can('shift_management', 'view')}
         canDamage={can('inventory', 'reconcile')}
         canRepair={can('inventory', 'repair')}
