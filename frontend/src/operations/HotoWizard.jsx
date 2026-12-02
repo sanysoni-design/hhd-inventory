@@ -10,7 +10,6 @@ const localDate = () => {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
-const localDateTime = () => new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 const text = (value) => String(value ?? '').trim();
 const pretty = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -343,7 +342,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         result = await operationsApi.takeoverHotoToOperations({
           device_serial: device.serial,
           site_code: site,
-          shift_code: '',
+          shift_code: null,
           shift_date: null,
           physical_condition: physical,
           functional_condition: functional,
@@ -366,7 +365,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           override_reason: worker.manual_override ? worker.override_reason : null,
         });
       }
-      setSuccess({ ...result, flow, timestamp: localDateTime(), physical_condition: physical, functional_condition: functional });
+      setSuccess({ ...result, flow, timestamp: result.performed_at || null, physical_condition: physical, functional_condition: functional });
       setScreen('success');
       if (onComplete) {
         try { await onComplete(); } catch { /* HOTO committed; refresh errors must not report a failed transaction. */ }
@@ -485,9 +484,9 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
 
       {screen === 'condition' && <section className="hw-flow">
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : flow === 'takeover' ? 'device' : 'swap-worker')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
+        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : 'device')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
         <div className="hw-eyebrow">FINAL STEP · DEVICE CONDITION</div>
-        <h1>{flow === 'handover' ? 'Confirm handover condition' : flow === 'takeover' ? 'Confirm takeover condition' : 'Confirm swap condition'}</h1>
+        <h1>{flow === 'handover' ? 'Confirm handover condition' : 'Confirm takeover condition'}</h1>
         <p className="hw-subtitle">Record the physical and functional condition before completing the transaction.</p>
         <div className="hw-card">
           {flow === 'handover' && <div className="hw-person-summary"><UserRound size={19}/><div><small>RECEIVING GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type}{worker?.manual_override ? ' · Manual override' : ' · HR master validated'}</span></div></div>}
