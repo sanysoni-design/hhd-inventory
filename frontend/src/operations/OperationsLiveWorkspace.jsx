@@ -133,7 +133,7 @@ export default function OperationsLiveWorkspace() {
   const [hrRuns, setHrRuns] = useState([]);
   const [auditRows, setAuditRows] = useState([]);
   const [movementRows, setMovementRows] = useState([]);
-  const [hotoRows, setHotoRows] = useState([]);
+  const [holderRows, setHolderRows] = useState([]);
   const [stoRows, setStoRows] = useState([]);
   const [stoScans, setStoScans] = useState([]);
   const [stoForm, setStoForm] = useState({ to_site_code: '', to_department: 'it', scan_value: '', notes: '' });
@@ -255,10 +255,10 @@ export default function OperationsLiveWorkspace() {
         const movements = await safe(() => operationsApi.listDeviceMovements(siteCode, '', 200), []);
         setMovementRows(Array.isArray(movements) ? movements : []);
       } else setMovementRows([]);
-      if (can('hoto', 'view')) {
-        const hoto = await safe(() => operationsApi.listHotoTransactions(siteCode, 500), []);
-        setHotoRows(Array.isArray(hoto) ? hoto : []);
-      } else setHotoRows([]);
+      if (can('inventory', 'view')) {
+        const holders = await safe(() => operationsApi.getOverviewCurrentHolders(siteCode), []);
+        setHolderRows(Array.isArray(holders) ? holders : []);
+      } else setHolderRows([]);
       if (can('sto', 'view') || can('sto', 'receive') || can('sto', 'dispatch') || can('sto', 'create') || can('sto', 'approve')) {
         const sto = await safe(() => operationsApi.listSto(siteCode, 100), []);
         setStoRows(Array.isArray(sto) ? sto : []);
@@ -614,9 +614,9 @@ export default function OperationsLiveWorkspace() {
           <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
-        <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL name is shown when the latest HOTO is a handover; returned devices are not shown as GC-held." action={<Pill tone="info">{(workspace?.devices || []).length} devices</Pill>}>
+        <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL names are visible to users with site inventory-view permission, without exposing HOTO history." action={<Pill tone="info">{holderRows.length} devices</Pill>}>
           <div className="ol-toolbar"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search IMEI, serial, GC name or employee ID"/></div>
-          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{(workspace?.devices || []).filter((d) => { const latest = hotoRows.find((h) => h.device_serial === d.serial); return `${d.serial} ${d.imei} ${latest?.to_holder_name || ''} ${latest?.to_holder_employee_id || ''}`.toLowerCase().includes(search.toLowerCase()); }).map((d) => { const latest = hotoRows.find((h) => h.device_serial === d.serial); const assigned = ['handover', 'mid_shift_swap'].includes(latest?.transaction_type) && latest?.to_holder_type === 'offroll' && ['GC', 'TL'].includes(String(latest?.offroll_worker_type || '').toUpperCase()); return <tr key={d.serial}><td className="ol-mono">{d.serial}</td><td className="ol-mono">{d.imei || '—'}</td><td>{site}</td><td>{assigned ? 'With GC / TL' : d.stock_state || d.stockState || 'Operations / other stock'}</td><td>{assigned ? (latest.to_holder_name || 'Name not recorded') : '—'}</td><td>{assigned ? (latest.to_holder_employee_id || '—') : '—'}</td><td>{latest ? when(latest.performed_at) : '—'}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>; })}{!(workspace?.devices || []).length && <tr><td colSpan="8"><Empty title="No device positions found" detail="Reconcile opening stock or receive devices through the approved STO workflow."/></td></tr>}</tbody></table></div>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{holderRows.filter((d) => `${d.device_serial} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase().includes(search.toLowerCase())).map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!holderRows.length && <tr><td colSpan="9"><Empty title="No device positions found" detail="Reconcile opening stock or receive devices through the approved STO workflow."/></td></tr>}</tbody></table></div>
         </Panel>
         <div className="ol-two-col">
           <Panel title="Shift custody control" subtitle="Deploy eligible Operations HHDs through Custodian shift sessions and verified HOTO.">
