@@ -209,6 +209,14 @@ export const operationsApi = {
   lookupOffrollWorker: (employeeId, siteCode) => rpc('hhd_lookup_offroll_worker', { p_employee_id: employeeId, p_site_code: siteCode }),
   getHrSyncRuns: (limit = 20) => rpc('hhd_get_hr_sync_runs', { p_limit: limit }),
   listMyDevices: () => rpc('hhd_list_my_devices'),
+  openCustodySession: (siteCode, shiftCode, workDate) => rpc('hhd_custody_open_session', {
+    p_site_code: siteCode, p_shift_code: shiftCode, p_work_date: workDate,
+  }),
+  collectCustodyDevice: (siteCode, sessionId, scanValue) => rpc('hhd_custodian_collect_device', {
+    p_site_code: siteCode, p_session_id: sessionId, p_scan_value: scanValue,
+  }),
+  listCustodySessionDevices: (sessionId) => rpc('hhd_custody_list_session_devices', { p_session_id: sessionId }),
+  getCustodyInventory: (siteCode) => rpc('hhd_custody_inventory_summary', { p_site_code: siteCode }),
   listEmployees: (siteCode) => rpc('hhd_admin_list_onroll_employees', { p_site_code: siteCode }),
   listAllocatableEmployees: (siteCode) => rpc('hhd_list_allocatable_employees', { p_site_code: siteCode }),
   saveEmployee: (employee) => rpc('hhd_admin_upsert_onroll_employee', {
@@ -338,7 +346,7 @@ export const operationsApi = {
     p_manual_worker_type: row.manual_worker_type || null,
     p_override_reason: row.override_reason || null,
   }),
-  takeoverHotoToIT: (row) => rpc('hhd_hoto_takeover_to_it', {
+  takeoverHotoToOperations: (row) => rpc('hhd_hoto_takeover_to_operations', {
     p_device_serial: row.device_serial,
     p_site_code: row.site_code,
     p_shift_code: row.shift_code,
