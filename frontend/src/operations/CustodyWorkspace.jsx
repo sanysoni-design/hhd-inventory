@@ -19,7 +19,7 @@ function Stat({ label, value, icon: Icon, tone = 'blue', detail }) {
 
 export default function CustodyWorkspace({ site, profile, canCollect = false, canView = false, onRefresh }) {
   const [shift, setShift] = useState('A');
-  const [workDate, setWorkDate] = useState(localDate);
+  const [workDate] = useState(localDate);
   const [session, setSession] = useState(null);
   const [scanValue, setScanValue] = useState('');
   const [devices, setDevices] = useState([]);
