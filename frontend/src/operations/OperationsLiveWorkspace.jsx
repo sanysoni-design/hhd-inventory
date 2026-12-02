@@ -13,6 +13,7 @@ import './operations-live.css';
 import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
 import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
+import StockControlWorkspace from './StockControlWorkspace.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -537,7 +538,7 @@ export default function OperationsLiveWorkspace() {
     if (can('admin_roles', 'view')) items.push({ id: 'roles', label: 'Roles & permissions', icon: ShieldCheck });
     if (can('offroll_workers', 'view') || can('offroll_workers', 'sync')) items.push({ id: 'hr', label: 'HR TL/GC master', icon: FileClock });
     if (can('inventory', 'reconcile')) items.push({ id: 'reconcile', label: 'Opening stock reconciliation', icon: Wrench });
-    if (can('sto', 'view') || can('sto', 'create') || can('sto', 'dispatch') || can('sto', 'receive') || can('sto', 'approve')) items.push({ id: 'sto', label: 'STO workflow', icon: Package });
+    if (can('inventory', 'view') || can('inventory', 'add') || can('inventory', 'manage_products') || can('sto', 'view') || can('sto', 'create') || can('sto', 'dispatch') || can('sto', 'receive') || can('sto', 'request')) items.push({ id: 'sto', label: 'Inventory & STO', icon: Package });
     if (can('inventory', 'view') || can('admin_audit', 'view')) items.push({ id: 'movement', label: 'IMEI movement ledger', icon: Activity });
     return items;
   }, [can]);
@@ -756,39 +757,14 @@ export default function OperationsLiveWorkspace() {
       </Panel>}
 
 
-      {page === 'sto' && <>
-        {can('sto', 'create') && <Panel title="Create STO request to Site IT" subtitle="The request remains in Operations inventory until approved. Standard stock follows the normal STO flow; quarantined or damaged HHDs may be sent to Site IT for repair.">
-          <form className="ol-form-grid" onSubmit={addStoScan}>
-            <Field label="Source site"><input value={site} disabled/></Field>
-            <Field label="Destination site"><select value={stoForm.to_site_code} onChange={(e) => setStoForm({ ...stoForm, to_site_code: e.target.value })} required><option value="">Select destination site</option>{siteOptions.map((s) => <option key={s} value={s}>{s}{s === site ? ' · Same-site Site IT' : ''}</option>)}</select></Field>
-            <Field label="Receiving department"><select value={stoForm.to_department} onChange={(e) => setStoForm({ ...stoForm, to_department: e.target.value })}><option value="it">Site IT (approval required)</option><option value="operations">Operations</option><option value="superstore">Superstore</option></select></Field>
-            <Field label="Scan HHD Serial / IMEI"><ScanInput value={stoForm.scan_value} onChange={(value) => setStoForm((x) => ({ ...x, scan_value: value }))} required placeholder="Scan device barcode"/></Field>
-            <Field label="Request remarks"><input value={stoForm.notes} onChange={(e) => setStoForm({ ...stoForm, notes: e.target.value })} placeholder="Reason / reference / business justification"/></Field>
-            <div className="ol-form-actions"><Button type="submit" tone="secondary" disabled={busy || !stoForm.scan_value.trim()}>Add scanned device</Button></div>
-          </form>
-          <div className="ol-sto-scan-list">
-            <div className="ol-sto-scan-heading"><strong>Devices in request</strong><Pill tone="info">{stoScans.length} HHD(s)</Pill></div>
-            {stoScans.map((scan, index) => <div className="ol-sto-scan-item" key={`${scan}:${index}`}><span>{index + 1}. {scan}</span><button type="button" onClick={() => setStoScans((rows) => rows.filter((_, i) => i !== index))}>Remove</button></div>)}
-            {!stoScans.length && <small>No HHDs added. Good + Working stock follows the standard transfer rule. Quarantined / damaged HHDs are accepted only for Operations-to-Site-IT repair transfers.</small>}
-          </div>
-          <div className="ol-form-actions"><Button type="button" disabled={busy || !stoForm.to_site_code || !stoScans.length} onClick={createStoRequest}>Create STO request {stoScans.length ? `(${stoScans.length})` : ''}</Button></div>
-          <div className="ol-form-note">For Site IT transfers, the designated site approver must approve before Asset Manager dispatch. Request creation does not dispatch or change stock custody.</div>
-        </Panel>}
-
-        {can('sto', 'receive') && <Panel title="Receive HHD against an approved STO" subtitle="Site IT receives only dispatched devices. The receiving department is fixed in the approved STO.">
-          <form className="ol-form-grid" onSubmit={receiveStoDevice}>
-            <Field label="Incoming STO"><select value={stoReceiveForm.sto_id} onChange={(e) => setStoReceiveForm({ ...stoReceiveForm, sto_id: e.target.value })} required><option value="">Select open incoming STO</option>{stoRows.filter((r) => r.to_site_code === site && ['dispatched','partially_received'].includes(r.status)).map((r) => <option key={r.id} value={r.id}>{r.sto_number} · {r.received_count}/{r.device_count} received · {human(r.to_department)}</option>)}</select></Field>
-            <Field label="Scan received HHD Serial / IMEI"><ScanInput value={stoReceiveForm.scan_value} onChange={(value) => setStoReceiveForm((x) => ({ ...x, scan_value: value }))} required placeholder="Scan physical HHD barcode"/></Field>
-            <Field label="Receiving department fixed by STO"><input value={human(selectedIncomingSto?.to_department || '')} disabled placeholder="Select the incoming STO"/></Field>
-            <Field label="Receipt remarks"><input value={stoReceiveForm.notes} onChange={(e) => setStoReceiveForm({ ...stoReceiveForm, notes: e.target.value })}/></Field>
-            <div className="ol-form-actions"><Button type="submit" disabled={busy || !stoReceiveForm.sto_id || !stoReceiveForm.scan_value.trim()}>Confirm scanned receipt</Button></div>
-          </form>
-        </Panel>}
-
-        <Panel title="Stock transfer register" subtitle="Request, approval, dispatch and receipt are tracked as separate stages.">
-          <div className="ol-simple-table"><table><thead><tr><th>STO number</th><th>From</th><th>To</th><th>Status</th><th>Approver</th><th>Devices</th><th>Received</th><th>Actions</th></tr></thead><tbody>{stoRows.map((r) => <tr key={r.id}><td className="ol-mono">{r.sto_number}<small>{when(r.created_at)}</small></td><td>{r.from_site_code} · {human(r.from_department)}</td><td>{r.to_site_code} · {human(r.to_department)}</td><td><Pill tone={r.status === 'received' || r.status === 'approved' ? 'success' : r.status === 'rejected' || r.status === 'cancelled' ? 'danger' : 'warning'}>{human(r.status)}</Pill></td><td>{r.approved_by_name || (r.approval_required ? 'Awaiting approval' : 'Not required')}{r.approval_role_code && <small>{roleName(r.approval_role_code)}</small>}</td><td>{r.device_count}</td><td>{r.received_count}</td><td><div className="ol-actions-inline">{can('sto', 'approve') && r.status === 'pending_approval' && <><Button tone="secondary" onClick={() => approveStoRequest(r)}>Approve</Button><Button tone="danger" onClick={() => rejectStoRequest(r)}>Reject</Button></>}{can('sto', 'dispatch') && r.status === 'approved' && <Button onClick={() => dispatchStoRequest(r)}>Dispatch</Button>}</div></td></tr>)}</tbody></table>{!stoRows.length && <Empty title="No STO records" detail="Requested, approved and incoming Stock Transfer Orders will appear here."/>}</div>
-        </Panel>
-      </>}
+      {page === 'sto' && <StockControlWorkspace
+        site={site}
+        sites={siteOptions}
+        roleAssignments={roleAssignments}
+        can={can}
+        flash={flash}
+        onRefresh={() => loadSiteData(site)}
+      />}
 
       {page === 'condition-dashboard' && <div>
         <Panel title="Weekly device condition changes" subtitle="Physical and functional condition changes captured from device stock-position updates.">
