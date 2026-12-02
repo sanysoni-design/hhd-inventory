@@ -1,0 +1,2 @@
+-- Consolidated into 20261202095558_hhd_guided_inventory_sto_workflow.sql.
+-- This version marker is retained to match the already-applied Supabase migration history.
