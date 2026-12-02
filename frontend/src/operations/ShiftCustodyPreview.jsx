@@ -36,7 +36,7 @@ const seed = () => {
       { serial:'HHD-OPS-003', imei:'865420000000003', site:SITES[0], status:'verified_ready', owner:'operations', condition:'good_working', source:'STO receipt', previousShift:'', previousBusinessDate:'', verificationShift:'B', verifiedBy:'CUST-001', verifiedAt:timestamp, holder:'', cycle:1 },
       { serial:'HHD-OPS-004', imei:'865420000000004', site:SITES[0], status:'with_gc', owner:'operations', condition:'good_working', source:'HOTO', previousShift:'', previousBusinessDate:'', deployedShift:'A', deploymentDate:date, holder:'GC-EMP-014', cycle:1 },
       { serial:'HHD-OPS-005', imei:'865420000000005', site:SITES[0], status:'with_gc', owner:'operations', condition:'good_working', source:'HOTO', previousShift:'', previousBusinessDate:'', deployedShift:'B', deploymentDate:date, holder:'GC-EMP-021', cycle:1 },
-      { serial:'HHD-OPS-006', imei:'865420000000006', site:SITES[0], status:'damage_inventory', owner:'operations', condition:'damaged_not_working', source:'Damage report', previousShift:'C', previousBusinessDate:date, holder:'', damageNote:'Scanner lens cracked', cycle:1 },
+      { serial:'HHD-OPS-006', imei:'865420000000006', site:SITES[0], status:'damage_inventory', owner:'operations', condition:'damaged_not_working', source:'Damage report', previousShift:'C', previousBusinessDate:date, damageShift:'C', holder:'', damageNote:'Scanner lens cracked', cycle:1 },
       { serial:'HHD-OPS-007', imei:'865420000000007', site:SITES[0], status:'with_gc', owner:'operations', condition:'good_working', source:'HOTO', previousShift:'', previousBusinessDate:'', deployedShift:'C', deploymentDate:date, holder:'TL-EMP-033', cycle:1 },
       { serial:'HHD-OPS-008', imei:'865420000000008', site:SITES[1], status:'ops_pending', owner:'operations', condition:'good_working', source:'STO receipt', previousShift:'', previousBusinessDate:'', holder:'', cycle:1 },
       { serial:'HHD-OPS-009', imei:'865420000000009', site:SITES[2], status:'verified_ready', owner:'operations', condition:'good_working', source:'Site IT repair return', previousShift:'C', previousBusinessDate:date, verificationShift:'A', verifiedBy:'CUST-009', verifiedAt:timestamp, holder:'', cycle:3 },
@@ -61,7 +61,10 @@ const isInWindow = (time,start,end) => {
 };
 const businessDateFor = (date,time,shift) => {
   const current=mins(time),start=mins(shift.start),end=mins(shift.end);
-  return start>end && current<end ? new Date(new Date(date+'T00:00:00').getTime()-86400000).toISOString().slice(0,10) : date;
+  if(start>end && current<end) {
+    const d=new Date(date+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-1); return d.toISOString().slice(0,10);
+  }
+  return date;
 };
 function Badge({children,tone='neutral'}) {
   const colors={success:'bg-emerald-50 text-emerald-700 ring-emerald-200',warning:'bg-amber-50 text-amber-800 ring-amber-200',danger:'bg-rose-50 text-rose-700 ring-rose-200',info:'bg-sky-50 text-sky-700 ring-sky-200',neutral:'bg-slate-100 text-slate-700 ring-slate-200',purple:'bg-violet-50 text-violet-700 ring-violet-200'};
@@ -110,7 +113,7 @@ export default function ShiftCustodyPreview() {
     ...s,
     withGc:siteDevices.filter(d=>d.status==='with_gc'&&d.deployedShift===s.code).length,
     returned:siteDevices.filter(d=>d.status==='ops_pending'&&d.previousShift===s.code).length,
-    ready:siteDevices.filter(d=>d.status==='verified_ready').length,
+    ready:siteDevices.filter(d=>d.status==='verified_ready'&&d.verificationShift===s.code).length,
   }));
   const addActivity=(serialValue,action,details) => ({id:id(),time:`${demoDate}T${demoTime}:00+05:30`,site,serial:serialValue,action,actor:role==='admin'?'PREVIEW-ADMIN':role==='asset_manager'?'ASSET-MGR-01':'CUST-001',details});
   const transact=(fn) => {setError('');setNotice('');try{fn();}catch(e){setError(e.message);}};
@@ -294,7 +297,7 @@ export default function ShiftCustodyPreview() {
             <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="p-2">Shift / timing</th><th className="p-2">With GC/TL</th><th className="p-2">Returned · verify</th><th className="p-2">Ready</th><th className="p-2">Damage</th></tr></thead><tbody>
               {shiftCounts.map(s=><tr key={s.code} className="border-b last:border-0"><td className="p-3"><div className="font-semibold">Shift {s.code}</div><div className="text-xs text-slate-500">{s.start}–{s.end}</div></td><td className="p-3 font-semibold">{s.withGc}</td><td className="p-3">{s.returned}</td><td className="p-3">{s.ready}</td><td className="p-3">{siteDevices.filter(d=>d.status==='damage_inventory'&&d.damageShift===s.code).length}</td></tr>)}
             </tbody></table></div>
-            <div className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-3"><div>New STO / repair receipts pending shift association: <b>{siteDevices.filter(d=>d.status==='ops_pending'&&!d.previousShift).length}</b></div><div>Available ready pool (shift-neutral): <b>{counts.ready}</b></div><div>Previous shift retained in return history: <b>{siteDevices.filter(d=>d.status==='ops_pending'&&d.previousShift).length}</b></div></div>
+            <div className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-3"><div>New STO / repair receipts pending verification: <b>{siteDevices.filter(d=>d.status==='ops_pending'&&!d.previousShift).length}</b></div><div>Available ready pool (shift-neutral): <b>{counts.ready}</b></div><div>Previous deployment shift retained after return: <b>{siteDevices.filter(d=>d.status==='ops_pending'&&d.previousShift).length}</b></div></div>
           </Card>
           <Card><h2 className="mb-3 font-bold">Current HHD register</h2><DeviceTable rows={siteDevices}/></Card>
         </>}
@@ -337,7 +340,7 @@ export default function ShiftCustodyPreview() {
         {tab==='damage'&&<div className="grid gap-4 xl:grid-cols-2">
           <Card><div className="mb-3 flex items-center gap-2"><Wrench className="text-rose-700"/><h2 className="font-bold">Operations Damage Inventory</h2></div>
             <p className="mb-3 text-sm text-slate-600">Custodian scans a physically present HHD from any operational stage. The current GC/TL assignment is closed and the HHD is quarantined in Operations Damage Inventory.</p>
-            <Field label="HHD Serial / IMEI"><select className={inputCls} value={serial} onChange={e=>chooseSerial(e.target.value)}>{siteDevices.filter(d=>['ops_pending','verified_ready','with_gc'].includes(d.status)).map(d=><option key={d.serial} value={d.serial}>{d.serial} · {statusInfo(d)[0]}</option>)}</select></Field>
+            <Field label="Physically scan HHD Serial / IMEI" hint="The Custodian must have the physical HHD in hand before reporting damage."><input className={inputCls} list="damage-hhd-options" value={serial} onChange={e=>chooseSerial(e.target.value.toUpperCase())} placeholder="Scan barcode or enter IMEI"/><datalist id="damage-hhd-options">{siteDevices.filter(d=>['ops_pending','verified_ready','with_gc'].includes(d.status)).map(d=><option key={d.serial} value={d.serial}>{d.imei}</option>)}</datalist></Field>
             <Field label="Condition"><select className={inputCls} value={condition} onChange={e=>setCondition(e.target.value)}><option value="damaged_not_working">Damaged + Not working</option><option value="damaged_working">Damaged but working</option><option value="good_not_working">Good physically, Not working</option></select></Field>
             <Field label="Damage / issue remarks"><textarea className={inputCls} rows="3" value={damageNote} onChange={e=>setDamageNote(e.target.value)}/></Field>
             <button className={`mt-3 ${buttonPrimary}`} onClick={reportDamage}>Scan & move to Damage Inventory</button>
