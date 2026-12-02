@@ -34,9 +34,8 @@ alter table public.device_assignments
   add constraint device_assignments_assignment_source_check
   check (assignment_source in ('allocation','shift_custody'));
 
-create unique index if not exists hhd_custody_one_open_session_per_user_shift
-  on public.hhd_custody_sessions(site_code,work_date,shift_code,auth_user_id)
-  where status='open';
+create unique index if not exists hhd_custody_one_session_per_user_shift
+  on public.hhd_custody_sessions(site_code,work_date,shift_code,auth_user_id);
 
 create index if not exists hhd_custody_sessions_site_date_idx
   on public.hhd_custody_sessions(site_code,work_date,shift_code);
@@ -44,6 +43,8 @@ create index if not exists hhd_custody_sessions_site_date_idx
 create index if not exists device_assignments_custody_session_idx
   on public.device_assignments(custody_session_id)
   where custody_session_id is not null;
+create unique index if not exists device_assignments_one_active_per_device
+  on public.device_assignments(device_serial) where status='active';
 
 create table if not exists public.hhd_custody_events (
   id bigint generated always as identity primary key,
@@ -103,8 +104,11 @@ begin
     concat_ws('|',p_site_code,p_work_date::text,p_shift_code,v_actor::text),71031));
   select * into v_session from public.hhd_custody_sessions
    where site_code=p_site_code and work_date=p_work_date and shift_code=p_shift_code
-     and auth_user_id=v_actor and status='open'
+     and auth_user_id=v_actor
    order by opened_at desc limit 1 for update;
+  if found and v_session.status<>'open' then
+    raise exception 'This Custodian shift session is already closed or cancelled for the selected work date';
+  end if;
   if not found then
     insert into public.hhd_custody_sessions(site_code,work_date,shift_code,auth_user_id,employee_id)
     values(p_site_code,p_work_date,p_shift_code,v_actor,v_employee_id)
@@ -250,6 +254,25 @@ begin
 end;
 $function$;
 
+-- Close shift custody only after all HHDs have completed Asset Manager takeover.
+create or replace function public.hhd_custody_close_session(p_session_id uuid)
+returns jsonb language plpgsql security definer
+set search_path to 'public','auth','pg_temp'
+as $function$
+declare v_actor uuid:=auth.uid(); v_session public.hhd_custody_sessions%rowtype; v_outstanding integer;
+begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
+  select * into v_session from public.hhd_custody_sessions where id=p_session_id and auth_user_id=v_actor for update;
+  if not found then raise exception 'Custody session not found or not owned by this user'; end if;
+  if v_session.status<>'open' then raise exception 'Custody session is already closed'; end if;
+  if not public.hhd_has_permission('employee_collection','scan_assign',v_session.site_code) then raise exception 'Forbidden: Custodian session closure is not permitted'; end if;
+  select count(*) into v_outstanding from public.device_assignments where custody_session_id=p_session_id and status='active';
+  if v_outstanding>0 then raise exception 'Cannot close this shift yet. % HHD(s) still have active custody assignments; Asset Manager takeover must be completed first',v_outstanding; end if;
+  update public.hhd_custody_sessions set status='closed',closed_at=now() where id=p_session_id returning * into v_session;
+  return jsonb_build_object('id',v_session.id,'status',v_session.status,'closed_at',v_session.closed_at);
+end;
+$function$;
+
 -- List the IMEIs scanned in a selected Custodian shift session.
 create or replace function public.hhd_custody_list_session_devices(p_session_id uuid)
 returns jsonb
@@ -288,47 +311,51 @@ $function$;
 
 -- Mutually-exclusive inventory buckets for the custody dashboard.
 create or replace function public.hhd_custody_inventory_summary(p_site_code text)
-returns jsonb
-language plpgsql stable security definer
+returns jsonb language plpgsql stable security definer
 set search_path to 'public','auth','pg_temp'
 as $function$
-declare
-  v_with_gc integer;
-  v_with_ops integer;
-  v_custody_pending integer;
-  v_ready integer;
+declare v_with_gc integer; v_with_ops integer; v_custody_pending integer; v_ready integer; v_sto_ready integer; v_by_shift jsonb;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
-  if not (
-    public.hhd_has_permission('employee_collection','view',p_site_code)
+  if not (public.hhd_has_permission('employee_collection','view',p_site_code)
     or public.hhd_has_permission('inventory','view',p_site_code)
-    or public.hhd_has_permission('hoto','acknowledge',p_site_code)
-  ) then raise exception 'Forbidden: custody inventory is not permitted for this site'; end if;
-
-  select
-    count(*) filter(where p.stock_state='assigned' and p.current_holder_type='offroll' and da.id is not null),
+    or public.hhd_has_permission('hoto','acknowledge',p_site_code)) then
+    raise exception 'Forbidden: custody inventory is not permitted for this site';
+  end if;
+  with positions as (
+    select p.*,ad.id as active_assignment_id,ad.shift_code as active_shift_code,latest.shift_code as latest_shift_code
+    from public.device_stock_positions p
+    left join public.device_assignments ad on ad.device_serial=p.device_serial and ad.status='active'
+    left join lateral (select da.shift_code from public.device_assignments da where da.device_serial=p.device_serial order by da.assigned_at desc limit 1) latest on true
+    where p.site_code=p_site_code and p.owner_department='operations'
+  )
+  select count(*) filter(where stock_state='assigned' and current_holder_type='offroll' and active_assignment_id is not null),
     count(*) filter(where not (
-      (p.stock_state='assigned' and p.current_holder_type='offroll' and da.id is not null)
-      or (p.stock_state='assigned' and p.current_holder_type='onroll' and da.id is not null)
-      or (p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working'
-          and p.last_reference_type in ('sto','hoto_takeover') and da.id is null)
-    )),
-    count(*) filter(where p.stock_state='assigned' and p.current_holder_type='onroll' and da.id is not null),
-    count(*) filter(where p.stock_state='available' and p.physical_condition='good'
-      and p.functional_condition='working' and p.last_reference_type in ('sto','hoto_takeover')
-      and da.id is null)
-  into v_with_gc,v_with_ops,v_custody_pending,v_ready
-  from public.device_stock_positions p
-  left join public.device_assignments da
-    on da.device_serial=p.device_serial and da.status='active'
-  where p.site_code=p_site_code and p.owner_department='operations';
-
-  return jsonb_build_object(
-    'with_gc',coalesce(v_with_gc,0),
-    'with_ops',coalesce(v_with_ops,0),
-    'custody_pending',coalesce(v_custody_pending,0),
-    'ready_to_deploy',coalesce(v_ready,0)
-  );
+      (stock_state='assigned' and current_holder_type='offroll' and active_assignment_id is not null)
+      or (stock_state='assigned' and current_holder_type='onroll' and active_assignment_id is not null)
+      or (stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type in ('sto','hoto_takeover') and active_assignment_id is null))),
+    count(*) filter(where stock_state='assigned' and current_holder_type='onroll' and active_assignment_id is not null),
+    count(*) filter(where stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type in ('sto','hoto_takeover') and active_assignment_id is null),
+    count(*) filter(where stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type='sto' and active_assignment_id is null)
+  into v_with_gc,v_with_ops,v_custody_pending,v_ready,v_sto_ready from positions;
+  with shifts(shift_code) as (values ('A'),('B'),('C')),
+  positions as (
+    select p.*,ad.id as active_assignment_id,ad.shift_code as active_shift_code,latest.shift_code as latest_shift_code
+    from public.device_stock_positions p
+    left join public.device_assignments ad on ad.device_serial=p.device_serial and ad.status='active'
+    left join lateral (select da.shift_code from public.device_assignments da where da.device_serial=p.device_serial order by da.assigned_at desc limit 1) latest on true
+    where p.site_code=p_site_code and p.owner_department='operations'
+  )
+  select coalesce(jsonb_object_agg(sh.shift_code,jsonb_build_object(
+    'with_gc',count(*) filter(where p.stock_state='assigned' and p.current_holder_type='offroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
+    'with_ops',count(*) filter(where p.latest_shift_code=sh.shift_code and p.stock_state in ('quarantined','maintenance','lost','retired')),
+    'custody_pending',count(*) filter(where p.stock_state='assigned' and p.current_holder_type='onroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
+    'ready_to_deploy',count(*) filter(where p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working' and p.last_reference_type='hoto_takeover' and p.active_assignment_id is null and p.latest_shift_code=sh.shift_code)
+  )), '{}'::jsonb) into v_by_shift
+  from shifts sh cross join positions p group by sh.shift_code;
+  return jsonb_build_object('with_gc',coalesce(v_with_gc,0),'with_ops',coalesce(v_with_ops,0),
+    'custody_pending',coalesce(v_custody_pending,0),'ready_to_deploy',coalesce(v_ready,0),
+    'sto_ready_pool',coalesce(v_sto_ready,0),'by_shift',coalesce(v_by_shift,'{}'::jsonb));
 end;
 $function$;
 
@@ -475,7 +502,6 @@ CREATE OR REPLACE FUNCTION public.hhd_hoto_record_transfer(p_device_serial text,
 AS $function$
 declare
   v_actor uuid:=auth.uid();
-  v_actor_employee_id text;
   v_serial text;
   v_assignment public.device_assignments%rowtype;
   v_pos public.device_stock_positions%rowtype;
@@ -492,7 +518,6 @@ declare
   v_matches integer;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
-  select employee_id into v_actor_employee_id from public.app_users where user_id=v_actor and account_status='active';
   if p_transaction_type not in ('handover','mid_shift_swap') then raise exception 'Only handover or mid-shift swap can issue an HHD'; end if;
   if p_shift_code not in ('A','B','C') then raise exception 'Shift must be A, B or C'; end if;
   if p_physical_condition<>'good' or p_functional_condition<>'working' then
@@ -518,6 +543,11 @@ begin
    where device_serial=v_serial and site_code=p_site_code and status='active'
    order by assigned_at desc limit 1 for update;
   if not found then raise exception 'Device has no active virtual custodian assignment at this site'; end if;
+  if v_assignment.custody_session_id is not null
+     and (v_assignment.shift_code<>p_shift_code
+       or v_assignment.work_date<>coalesce(p_shift_date,current_date)) then
+    raise exception 'Selected HOTO shift/date does not match the Custodian collection session';
+  end if;
   select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
   if not found or v_pos.site_code<>p_site_code then raise exception 'Device is not registered at the selected site'; end if;
   if v_pos.physical_condition<>'good' or v_pos.functional_condition<>'working' then
@@ -526,17 +556,9 @@ begin
 
   if p_transaction_type='handover' then
     if v_pos.current_holder_type='offroll' then raise exception 'Device is currently held by another GC / TL. Use Mid-shift Swap'; end if;
-    if not (
-       (v_pos.owner_department='operations' and v_pos.stock_state='available'
-        and v_pos.current_holder_type is null and v_pos.current_holder_employee_id is null)
-       or
-       (v_pos.owner_department='operations' and v_pos.stock_state='assigned'
-        and v_pos.current_holder_type='onroll'
-        and upper(v_pos.current_holder_employee_id)=upper(v_assignment.employee_id)
-        and v_assignment.custody_session_id is not null
-        and upper(coalesce(v_actor_employee_id,''))=upper(v_assignment.employee_id))
-    ) then
-      raise exception 'Handover requires Operations stock or the logged-in Custodian''s active shift-custody assignment';
+    if not (v_pos.owner_department='operations' and v_pos.stock_state='available'
+       and v_pos.current_holder_type is null and v_pos.current_holder_employee_id is null) then
+      raise exception 'Handover requires an unheld HHD in Available Operations inventory';
     end if;
   else
     if v_pos.owner_department<>'operations' or v_pos.stock_state<>'assigned'
@@ -627,18 +649,6 @@ begin
   ) returning id into v_hoto_id;
 
   update public.device_stock_positions set last_reference_id=v_hoto_id::text where device_serial=v_serial;
-  if v_assignment.custody_session_id is not null then
-    insert into public.hhd_custody_events(
-      device_serial,site_code,session_id,assignment_id,event_type,actor_user_id,
-      from_employee_id,to_employee_id,reference_type,reference_id,
-      physical_condition,functional_condition,metadata
-    ) values(
-      v_serial,p_site_code,v_assignment.custody_session_id,v_assignment.id,'handover_to_gc',v_actor,
-      v_assignment.employee_id,v_worker_id,'hoto',v_hoto_id::text,
-      p_physical_condition,p_functional_condition,
-      jsonb_build_object('worker_type',v_worker_type,'shift_code',p_shift_code)
-    );
-  end if;
 
   insert into public.device_movement_ledger(
     device_serial,event_type,from_department,to_department,from_holder_type,from_holder_id,
@@ -676,8 +686,7 @@ begin
     'worker_name',v_worker_name,'worker_type',v_worker_type,'shift_code',p_shift_code,
     'transaction_type',p_transaction_type,'worker_validation_source',v_validation_source);
 end;
-$function$
-;
+$function$;
 
 CREATE OR REPLACE FUNCTION public.hhd_hoto_takeover_to_operations(p_device_serial text, p_site_code text, p_shift_code text, p_shift_date date DEFAULT CURRENT_DATE, p_physical_condition text DEFAULT 'good'::text, p_functional_condition text DEFAULT 'working'::text, p_notes text DEFAULT NULL::text)
  RETURNS jsonb
@@ -721,6 +730,11 @@ begin
    where device_serial=v_serial and site_code=p_site_code and status='active'
    order by assigned_at desc limit 1 for update;
   if not found then raise exception 'No active virtual custodian assignment exists'; end if;
+  if v_assignment.custody_session_id is not null
+     and (v_assignment.shift_code<>p_shift_code
+       or v_assignment.work_date<>coalesce(p_shift_date,current_date)) then
+    raise exception 'Selected Asset Manager takeover shift/date does not match the original Custodian session';
+  end if;
   select * into v_pos from public.device_stock_positions where device_serial=v_serial for update;
   if not found or v_pos.site_code<>p_site_code then raise exception 'HHD is not registered at the selected site'; end if;
   if v_pos.current_holder_type is distinct from 'offroll'
@@ -760,27 +774,8 @@ begin
     'offroll',v_from_id,'operations',null,v_worker_type,p_physical_condition,p_functional_condition,
     nullif(trim(p_notes),''),v_actor,v_from_name,'Operations Inventory','system'
   ) returning id into v_hoto_id;
-  update public.device_assignments
-     set status='returned',returned_by=v_actor,returned_at=now(),
-         return_physical_condition=p_physical_condition,
-         return_functional_condition=p_functional_condition,
-         return_notes=nullif(trim(p_notes),'')
-   where id=v_assignment.id and status='active';
-  if not found then raise exception 'The active device assignment could not be closed; takeover was cancelled'; end if;
   update public.device_stock_positions
      set last_reference_id=v_hoto_id::text where device_serial=v_serial;
-  if v_assignment.custody_session_id is not null then
-    insert into public.hhd_custody_events(
-      device_serial,site_code,session_id,assignment_id,event_type,actor_user_id,
-      from_employee_id,to_employee_id,reference_type,reference_id,
-      physical_condition,functional_condition,metadata
-    ) values(
-      v_serial,p_site_code,v_assignment.custody_session_id,v_assignment.id,'asset_manager_takeover',v_actor,
-      v_from_id,null,'hoto',v_hoto_id::text,
-      p_physical_condition,p_functional_condition,
-      jsonb_build_object('destination_department','operations','stock_state',v_stock_state,'shift_code',p_shift_code)
-    );
-  end if;
   insert into public.device_movement_ledger(
     device_serial,imei_number,event_type,from_department,to_department,
     from_holder_type,from_holder_id,to_holder_type,to_holder_id,site_code,
@@ -805,36 +800,7 @@ begin
     'to_department','operations','to_holder_name','Operations Inventory',
     'stock_state',v_stock_state,'transaction_type','takeover','shift_code',p_shift_code);
 end;
-$function$
-;
-
--- Custodian can collect HHDs and perform Custodian-to-GC/TL handover.
-insert into public.role_permissions(role_code,permission_code,is_allowed,data_scope)
-select 'assigned_employee',ap.permission_code,true,'own'
-from public.app_permissions ap
-where ap.permission_code in ('employee_collection.scan_assign','hoto.create')
-on conflict (role_code,permission_code) do update
-set is_allowed=true,data_scope='own',updated_at=now();
-
--- The Allocator/Distribution workflow is retired. Preserve its historical
--- tables and records but remove its operational grants for non-admin roles.
-update public.role_permissions rp
-   set is_allowed=false,updated_at=now()
-  from public.app_permissions ap
- where rp.permission_code=ap.permission_code
-   and ap.module_code='distribution'
-   and rp.role_code in ('site_lead','operations_spoc');
-
--- Only authenticated users may execute the new RPCs.
-revoke all on function public.hhd_custody_open_session(text,text,date) from public,anon;
-revoke all on function public.hhd_custodian_collect_device(text,uuid,text) from public,anon;
-revoke all on function public.hhd_custody_list_session_devices(uuid) from public,anon;
-revoke all on function public.hhd_custody_inventory_summary(text) from public,anon;
-grant execute on function public.hhd_custody_open_session(text,text,date) to authenticated;
-grant execute on function public.hhd_custodian_collect_device(text,uuid,text) to authenticated;
-grant execute on function public.hhd_custody_list_session_devices(uuid) to authenticated;
-grant execute on function public.hhd_custody_inventory_summary(text) to authenticated;
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.hhd_hoto_resolve_device(p_scan_value text, p_site_code text, p_action text)
  RETURNS jsonb
@@ -1310,5 +1276,8 @@ begin
     'stock_state',v_stock_state,'transaction_type','takeover','shift_code',p_shift_code);
 end;
 $function$
+
+revoke all on function public.hhd_custody_close_session(uuid) from public,anon;
+grant execute on function public.hhd_custody_close_session(uuid) to authenticated;
 
 commit;
