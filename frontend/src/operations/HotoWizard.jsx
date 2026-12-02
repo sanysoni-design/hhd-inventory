@@ -40,15 +40,15 @@ function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, onSc
     };
     const start = async () => {
       try {
-        if (!('BarcodeDetector' in window)) throw new Error('Camera scanning is not supported in this browser. Use a USB/Bluetooth scanner or enter the value manually.');
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera scanning requires HTTPS and camera permission.');
-        const detector = new window.BarcodeDetector({ formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'qr_code', 'upc_a', 'upc_e', 'itf'] });
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and camera permission. Use manual entry or a USB/Bluetooth scanner if camera access is unavailable.');
+        const detector = ('BarcodeDetector' in window) ? new window.BarcodeDetector({ formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'qr_code', 'upc_a', 'upc_e', 'itf'] }) : null;
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
         if (!active) { stream.getTracks().forEach((track) => track.stop()); return; }
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
+        if (!detector) { setCameraError('Camera is active. Automatic barcode recognition is not supported by this browser; enter the value below or use a USB/Bluetooth scanner.'); return; }
         const scan = async () => {
           if (!active || !videoRef.current) return;
           try {
@@ -180,7 +180,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       if (!alive) return;
       setShiftInfo(result || null);
       const active = result?.active_shifts || [];
-      if (active.length === 1) setShift(active[0].code);
+      if (active.length === 1) { setShift(active[0].code); setScreen('process'); }
     }).catch((e) => { if (alive) fail(e.message || 'Server shift information could not be loaded.'); });
     return () => { alive = false; };
   }, [site]);
@@ -208,8 +208,8 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setDialog(null);
     setSuccess(null);
     const active = shiftInfo?.active_shifts || [];
-    setShift(active.length === 1 ? active[0].code : '');
-    setScreen('shift');
+    setShift(active.length === 1 ? active[0].code : shift);
+    setScreen('process');
   };
 
   const startFlow = (nextFlow) => {
@@ -318,7 +318,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           fail(`This HHD is currently held by ${result.current_holder?.employee_name || result.current_holder?.employee_id || 'another GC / TL'}. Asset Manager cannot perform a mid-shift swap. Ask the Custodian to complete the swap from the Custodian workspace.`);
           return;
         }
-        setScreen('condition');
+        await submitTransaction({ device: result.device || result });
       } else if (action === 'takeover') {
         setScreen('takeover-holder');
       }
@@ -337,63 +337,51 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     if (!recordedId || scannedId !== recordedId) return fail('GC / TL ID does not match the current recorded HHD holder.');
     setTargetScan(scannedId);
     clearMessages();
-    setScreen('condition');
+    submitTransaction({ device, holderVerified: true });
   };
 
-  const submitTransaction = async () => {
-    if (!device?.serial) return fail('Device validation is required before confirmation.');
-    if (flow === 'handover' && !worker) return fail('GC / TL validation is required before handover.');
+  const submitTransaction = async (context = {}) => {
+    const activeDevice = context.device || device;
+    const activeWorker = context.worker || worker;
+    const activePhysical = activeDevice?.physical_condition;
+    const activeFunctional = activeDevice?.functional_condition;
+    if (!activeDevice?.serial) return fail('Device validation is required before confirmation.');
+    if (flow === 'handover' && !activeWorker) return fail('GC / TL validation is required before handover.');
     if (flow === 'handover' && !shift) return fail('Select one of the shifts currently active on the server.');
-    if (flow === 'handover' && (physical !== 'good' || functional !== 'working')) {
-      fail('Only Good + Working HHDs can be deployed. Report damaged or non-working HHDs to Operations Damage Inventory.');
-      return;
+    if (!['good', 'damaged'].includes(activePhysical) || !['working', 'not_working'].includes(activeFunctional)) {
+      return fail('The HHD condition is missing from the verified device record. Refresh device validation before continuing.');
+    }
+    if (flow === 'handover' && (activePhysical !== 'good' || activeFunctional !== 'working')) {
+      return fail('Only Good + Working HHDs can be deployed. Report damaged or non-working HHDs to Operations Damage Inventory.');
     }
     setBusy(true);
     clearMessages();
     try {
-      let result;
       if (flow === 'takeover') {
-        result = await operationsApi.takeoverHotoToOperations({
-          device_serial: device.serial,
-          site_code: site,
-          shift_code: null,
-          shift_date: null,
-          physical_condition: physical,
-          functional_condition: functional,
-          notes,
+        await operationsApi.takeoverHotoToOperations({
+          device_serial: activeDevice.serial, site_code: site, shift_code: null, shift_date: null,
+          physical_condition: activePhysical, functional_condition: activeFunctional, notes: notes || null,
         });
       } else {
-        result = await operationsApi.recordHotoTransferV2({
-          device_serial: device.serial,
-          site_code: site,
-          offroll_employee_id: worker.employee_id,
-          shift_code: shift,
-          shift_date: null,
-          transaction_type: 'handover',
-          physical_condition: physical,
-          functional_condition: functional,
-          notes,
-          manual_override: Boolean(worker.manual_override),
-          manual_worker_name: worker.manual_override ? worker.employee_name : null,
-          manual_worker_type: worker.manual_override ? worker.worker_type : null,
-          override_reason: worker.manual_override ? worker.override_reason : null,
+        await operationsApi.recordHotoTransferV2({
+          device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
+          shift_code: shift, shift_date: null, transaction_type: 'handover', physical_condition: activePhysical,
+          functional_condition: activeFunctional, notes: notes || null,
+          manual_override: Boolean(activeWorker.manual_override),
+          manual_worker_name: activeWorker.manual_override ? activeWorker.employee_name : null,
+          manual_worker_type: activeWorker.manual_override ? activeWorker.worker_type : null,
+          override_reason: activeWorker.manual_override ? activeWorker.override_reason : null,
         });
       }
-      setSuccess({ ...result, flow, timestamp: result.performed_at || null, physical_condition: physical, functional_condition: functional });
-      if (onComplete) {
-        try { await onComplete(); } catch { /* HOTO committed; refresh errors must not report a failed transaction. */ }
-      }
+      if (onComplete) { try { await onComplete(); } catch { /* Transaction is committed; refresh failure is non-fatal. */ } }
       const completedFlow = flow;
       setNotice(`${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
       setWorker(null); setToWorker(null); setDevice(null); setCurrentHolder(null);
       setWorkerScan(''); setDeviceScan(''); setTargetScan('');
       setPhysical('good'); setFunctional('working'); setNotes(''); setDialog(null); setSuccess(null);
       setScreen(completedFlow === 'handover' ? 'handover-worker' : 'device');
-    } catch (error) {
-      fail(error.message || 'HOTO transaction failed.');
-    } finally {
-      setBusy(false);
-    }
+    } catch (error) { fail(error.message || 'HOTO transaction failed.'); }
+    finally { setBusy(false); }
   };
 
   const shiftSteps = flow === 'takeover' ? ['HHD', 'GC / TL', 'Condition'] : ['GC / TL', 'HHD', 'Condition'];
@@ -445,26 +433,24 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           <div className="hw-shift-card selected"><strong>{shiftInfo.active_shifts[0].code}</strong><span>SHIFT {shiftInfo.active_shifts[0].code}</span><small>{shiftInfo.active_shifts[0].start}–{shiftInfo.active_shifts[0].end} · Auto-detected</small></div>
         </div>}
         {!(shiftInfo?.active_shifts || []).length && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>No shift is active now. Refresh the page when the next shift begins. Asset Manager can still record a takeover using the previous deployment shift retained in history.</span></div>}
-        <div className="hw-process-grid">
-          <button type="button" className="hw-process-card" onClick={() => { if (!shift) return fail('Select one of the active shifts first.'); setScreen('process'); clearMessages(); }}
-            disabled={!shift || busy}>
-            <span className="hw-process-icon"><ArrowRight size={22}/></span><strong>New HOTO</strong><p>Deploy a verified HHD to a GC / TL under the selected active shift.</p><small>CONTINUE TO HANDOVER <ArrowRight size={14}/></small>
-          </button>
-          {canTakeover && <button type="button" className="hw-process-card" onClick={() => startFlow('takeover')}>
-            <span className="hw-process-icon"><Package size={22}/></span><strong>Asset Manager Takeover</strong><p>Receive an HHD from its current GC / TL directly into Operations. Previous deployment shift is retained automatically.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
-          </button>}
-        </div>
+        <button type="button" className="hw-primary hw-primary-wide" onClick={() => { setScreen('process'); clearMessages(); }}
+          disabled={busy || ((shiftInfo?.active_shifts || []).length > 1 && !shift)}>
+          Continue <ArrowRight size={17}/>
+        </button>
       </section>}
 
       {screen === 'process' && <section>
-        <div className="hw-step-toolbar">{backButton('shift')}<span className="hw-chip">SHIFT {shift}</span></div>
+        <div className="hw-step-toolbar">{(shiftInfo?.active_shifts || []).length > 1 ? backButton('shift') : <span/>}<span className="hw-chip">{shift ? `SHIFT ${shift}` : 'PREVIOUS DEPLOYMENT SHIFT'}</span></div>
         <div className="hw-eyebrow">ASSET MANAGER HOTO</div>
-        <h1>Deploy verified HHD</h1>
-        <p className="hw-subtitle">Only Asset Manager can create initial deployment. Custodian verification must already be recorded for the current device cycle.</p>
+        <h1>Choose HOTO process</h1>
+        <p className="hw-subtitle">Selected site: {site} · {shift ? `Shift ${shift}` : 'Takeover from previous deployment'}</p>
         <div className="hw-process-grid">
-          <button type="button" className="hw-process-card" onClick={() => startFlow('handover')}>
-            <span className="hw-process-icon"><ArrowRight size={22}/></span><strong>Handover to GC / TL</strong><p>Scan the receiving GC / TL and HHD. Server validates active shift, verification, condition and HR master.</p><small>START HANDOVER <ArrowRight size={14}/></small>
+          <button type="button" className="hw-process-card" onClick={() => startFlow('handover')} disabled={!shift}>
+            <span className="hw-process-icon"><ArrowRight size={22}/></span><strong>Handover to GC / TL</strong><p>Scan recipient ID, verify HR master, then scan HHD. Server validates the live assignment and device status.</p><small>{shift ? 'START HANDOVER' : 'NO ACTIVE SHIFT'} <ArrowRight size={14}/></small>
           </button>
+          {canTakeover && <button type="button" className="hw-process-card" onClick={() => startFlow('takeover')}>
+            <span className="hw-process-icon"><Package size={22}/></span><strong>Takeover from GC / TL</strong><p>Scan returned HHD, verify its recorded holder and receive it directly into Operations.</p><small>START TAKEOVER <ArrowRight size={14}/></small>
+          </button>}
         </div>
       </section>}
 

@@ -65,7 +65,7 @@
 .hw-device-info small{font-size:9px;letter-spacing:.8px;font-weight:850;color:#7b8d83}
 .hw-device-info strong{font-size:14px;color:#1d3d2e;overflow-wrap:anywhere}
 .hw-device-info span{font-size:10px;color:#74847c;overflow-wrap:anywhere}
-.hw-process-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-top:24px}
+.hw-process-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:24px}
 .hw-process-card{min-height:190px;text-align:left;display:flex;flex-direction:column;align-items:flex-start;border:1px solid #dce7e1;border-radius:15px;background:#fff;padding:19px;cursor:pointer;transition:all .15s}
 .hw-process-card:hover{border-color:#008a71;box-shadow:0 8px 22px #008a7112;transform:translateY(-2px)}
 .hw-process-icon{width:42px;height:42px;display:grid;place-items:center;background:#e8f5ef;color:#008a71;border-radius:12px;margin-bottom:16px}
