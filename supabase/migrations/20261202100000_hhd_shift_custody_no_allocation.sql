@@ -331,7 +331,7 @@ begin
     where p.site_code=p_site_code and p.owner_department='operations'
   )
   select count(*) filter(where stock_state='assigned' and current_holder_type='offroll' and active_assignment_id is not null),
-    count(*) filter(where not (
+    count(*) filter(where stock_state not in ('lost','retired') and not (
       (stock_state='assigned' and current_holder_type='offroll' and active_assignment_id is not null)
       or (stock_state='assigned' and current_holder_type='onroll' and active_assignment_id is not null)
       or (stock_state='available' and physical_condition='good' and functional_condition='working' and last_reference_type in ('sto','hoto_takeover') and active_assignment_id is null))),
@@ -351,6 +351,7 @@ begin
   select coalesce(jsonb_object_agg(sh.shift_code,jsonb_build_object(
     'with_gc',(select count(*) from positions p where p.stock_state='assigned' and p.current_holder_type='offroll' and p.active_assignment_id is not null and p.active_shift_code=sh.shift_code),
     'with_ops',(select count(*) from positions p where p.latest_shift_code=sh.shift_code
+      and p.stock_state not in ('lost','retired')
       and not ((p.stock_state='assigned' and p.current_holder_type in ('offroll','onroll') and p.active_assignment_id is not null)
         or (p.stock_state='available' and p.physical_condition='good' and p.functional_condition='working'
           and p.last_reference_type in ('sto','hoto_takeover') and p.active_assignment_id is null))),
