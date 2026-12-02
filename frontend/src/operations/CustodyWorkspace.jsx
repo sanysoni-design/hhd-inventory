@@ -184,6 +184,7 @@ export default function CustodyWorkspace({
       <Stat label="Verification pending" value={summary.verification_pending} icon={Smartphone} tone="amber" detail="Operations stock awaiting Custodian scan"/>
       <Stat label="Ready to deploy" value={summary.ready_to_deploy} icon={CheckCircle2} tone="blue" detail="Verified current operating cycle"/>
       <Stat label="Damage inventory" value={summary.damage_inventory} icon={Wrench} tone="red" detail="Quarantined / maintenance in Operations"/>
+      <Stat label="With Site IT" value={summary.with_site_it} icon={Package} tone="violet" detail="Awaiting diagnosis / repair"/>
       <Stat label="In transit to Site IT" value={summary.in_transit_to_site_it} icon={Package} tone="violet" detail="STO repair movement"/>
     </div>}
 
@@ -262,11 +263,11 @@ export default function CustodyWorkspace({
 
     {tab === 'inventory' && canView && <>
       <Panel title="Operations shift inventory" subtitle="All HHDs across A/B/C; deployment shift, verification context and previous deployment are kept separate.">
-        <div className="ol-simple-table"><table><thead><tr><th>HHD Serial</th><th>IMEI</th><th>Status</th><th>Deployment shift</th><th>Verification shift</th><th>Current holder</th><th>Physical / functional</th></tr></thead>
+        <div className="ol-simple-table"><table><thead><tr><th>HHD Serial</th><th>IMEI</th><th>Status</th><th>Deployment shift</th><th>Verification shift</th><th>Current holder</th><th>Physical / functional</th><th>Repair status</th><th>Repair STO</th></tr></thead>
           <tbody>{devices.map((d) => <tr key={d.serial}><td className="ol-mono">{d.serial}</td><td className="ol-mono">{d.imei || '—'}</td>
             <td><span className="ol-pill ol-pill-info">{statusLabel(d.status)}</span></td>
             <td>{d.deployment_shift_code || d.previous_deployment_shift_code || '—'}</td><td>{d.verification_shift_code || '—'}</td>
-            <td>{d.holder_name || d.holder_employee_id || 'Operations inventory'}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}</tbody>
+            <td>{d.holder_name || d.holder_employee_id || 'Operations inventory'}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td><td>{human(d.repair_status) || '—'}</td><td>{d.outgoing_sto_id || d.return_sto_id || '—'}</td></tr>)}</tbody>
         </table>{!devices.length && <div className="ol-empty"><Package size={24}/><strong>No HHD records found at this site</strong></div>}</div>
       </Panel>
       <Panel title="Custody & verification audit trail" subtitle="Server-recorded, append-only transaction history." action={<span className="ol-form-note">{events.length} events</span>}>
