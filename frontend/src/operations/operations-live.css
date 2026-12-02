@@ -39,3 +39,39 @@
 .ol-form-grid .ol-form-grid{grid-template-columns:90px repeat(2,minmax(130px,1fr));align-items:end;padding:10px;border:1px solid #e6edf4;border-radius:10px;background:#fbfdff}
 .ol-form-grid .ol-form-grid>strong{align-self:center;color:#33465d}
 @media(max-width:700px){.ol-shift-cards{grid-template-columns:1fr}.ol-tabs{overflow-x:auto;flex-wrap:nowrap}.ol-tabs button{white-space:nowrap}}
+
+
+/* Guided inventory + STO workflow */
+.ol-stock-control{display:grid;gap:16px;min-width:0}
+.ol-stock-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ol-stock-head h2{font-size:20px;font-weight:750;margin:3px 0}
+.ol-stock-head p{font-size:12px;color:#64748b;margin:0}
+.ol-stock-menu{display:flex;gap:8px;flex-wrap:wrap}
+.ol-stock-menu button{border:1px solid #dbe3ea;background:#fff;color:#334155;border-radius:10px;padding:9px 12px;font-size:12px;font-weight:650}
+.ol-stock-menu button.active{background:#e7f5f1;border-color:#16856f;color:#08735e}
+.ol-sto-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:0 0 18px}
+.ol-sto-steps>div{display:flex;align-items:center;gap:7px;min-width:0;background:#f1f5f9;border-radius:9px;padding:8px;font-size:11px;color:#64748b}
+.ol-sto-steps>div b{display:grid;place-items:center;flex:0 0 21px;height:21px;border-radius:50%;background:#e2e8f0;color:#475569}
+.ol-sto-steps>div.active{background:#e7f5f1;color:#075f4e}
+.ol-sto-steps>div.active b,.ol-sto-steps>div.done b{background:#087f68;color:#fff}
+.ol-sto-steps>div.done{color:#087f68}
+.ol-review-card{border:1px solid #dbe3ea;border-radius:12px;padding:14px;display:grid;gap:9px;max-width:760px}
+.ol-review-card>div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #edf1f5;padding-top:8px;font-size:13px}
+.ol-review-card>div span{color:#64748b;overflow-wrap:anywhere}
+.ol-stock-check{display:flex;align-items:flex-start;gap:10px;padding:11px;border:1px solid #e2e8f0;border-radius:10px;margin:7px 0;cursor:pointer}
+.ol-stock-check input{margin-top:3px}
+.ol-stock-check span{display:grid;gap:3px;font-size:13px}
+.ol-stock-check small{font-size:11px;color:#64748b}
+.ol-stock-control .ol-form-grid{align-items:end}
+.ol-stock-control .ol-form-grid>button{min-height:42px}
+.ol-stock-control .ol-panel{min-width:0}
+.ol-stock-control .ol-simple-table{overflow-x:auto}
+.ol-stock-control .ol-simple-table table{min-width:680px}
+.ol-stock-control .ol-form-note{margin-top:10px}
+@media(max-width:640px){
+ .ol-sto-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ol-sto-steps>div:last-child:nth-child(odd){grid-column:1/-1}
+ .ol-stock-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ol-stock-menu button{width:100%;text-align:left}
+ .ol-stock-head{align-items:flex-start}
+}
