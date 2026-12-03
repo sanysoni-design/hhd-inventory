@@ -25,7 +25,7 @@ function syncHrWorkersToSupabase() {
   const endpoint = props.getProperty('HR_SYNC_ENDPOINT');
   const secretKey = props.getProperty('HR_SYNC_SECRET_KEY');
   const headerRow = Math.max(1, Number(props.getProperty('HR_SYNC_HEADER_ROW') || 1));
-  const fullSnapshot = String(props.getProperty('HR_SYNC_FULL_SNAPSHOT') || 'false').toLowerCase() === 'true';
+  const fullSnapshot = String(props.getProperty('HR_SYNC_FULL_SNAPSHOT') || 'true').toLowerCase() === 'true';
 
   if (!spreadsheetId || !sheetName || !endpoint || !secretKey) {
     throw new Error('Set HR_SPREADSHEET_ID, HR_SHEET_NAME, HR_SYNC_ENDPOINT and HR_SYNC_SECRET_KEY in Script Properties.');
