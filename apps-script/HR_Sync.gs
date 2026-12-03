@@ -15,7 +15,7 @@
  *   HR_SYNC_HEADER_ROW     Header row number; default 1
  *
  * Required headers (aliases are accepted):
- *   EmployeeID | Name | WorkerType (TL/GC) | Site | Process | Status | UpdatedAt
+ *   EmployeeID | ValinorID | Name | WorkerType (TL/GC) | Site | Process | Status | UpdatedAt
  */
 
 function syncHrWorkersToSupabase() {
@@ -52,6 +52,7 @@ function syncHrWorkersToSupabase() {
   };
 
   const cEmployee = col(['EmployeeID', 'Employee ID', 'Employee Id', 'Worker ID'], true);
+  const cValinor = col(['ValinorID', 'Valinor ID', 'Valnor ID', 'Vainor ID'], true);
   const cName = col(['Name', 'Employee Name', 'Full Name', 'Worker Name'], true);
   const cType = col(['WorkerType', 'Worker Type', 'Type', 'Category'], true);
   const cSite = col(['Site', 'Site Name', 'Location', 'Branch'], true);
@@ -66,12 +67,14 @@ function syncHrWorkersToSupabase() {
 
   const rows = [];
   const seen = {};
+  const seenValinor = {};
   const errors = [];
   for (let r = headerRow; r < values.length; r++) {
     const line = values[r];
     if (!line.some(v => String(v || '').trim())) continue;
 
     const employeeId = String(line[cEmployee] || '').trim().toUpperCase();
+    const valinorId = String(line[cValinor] || '').trim().toUpperCase();
     const name = String(line[cName] || '').trim();
     const workerType = String(line[cType] || '').trim().toUpperCase();
     const site = String(line[cSite] || '').trim();
@@ -86,8 +89,8 @@ function syncHrWorkersToSupabase() {
       if (!isNaN(parsedDate.getTime())) updatedAt = parsedDate.toISOString();
     }
 
-    if (!employeeId || !name || !site) {
-      errors.push('Row ' + (r + 1) + ': Employee ID, Name and Site are required.');
+    if (!employeeId || !valinorId || !name || !site) {
+      errors.push('Row ' + (r + 1) + ': Employee ID, Valinor ID, Name and Site are required.');
       continue;
     }
     if (workerType !== 'TL' && workerType !== 'GC') {
@@ -106,8 +109,14 @@ function syncHrWorkersToSupabase() {
       continue;
     }
     seen[employeeId] = r + 1;
+    if (seenValinor[valinorId]) {
+      errors.push('Duplicate Valinor ID ' + valinorId + ' at rows ' + seenValinor[valinorId] + ' and ' + (r + 1) + '.');
+      continue;
+    }
+    seenValinor[valinorId] = r + 1;
     rows.push({
       employee_id: employeeId,
+      valinor_id: valinorId,
       worker_type: workerType,
       employee_name: name,
       site_code: site,
