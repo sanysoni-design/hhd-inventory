@@ -76,16 +76,30 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
    setBusy(true);try{const p=await operationsApi.createProduct(site,product);setLastCreatedProduct(p);flash(`${p.product_name} created successfully. Product ID: ${p.id}`);setProduct({product_name:'',product_type:'HHD',product_category:'Handheld Device',model:'',brand:'',brand_cost:''});setStep(0);await load();}catch(e){flash(e.message||'Product could not be created.','error');}finally{setBusy(false);}
  };
  const addStoDevice=()=>{
-   if(!stoScan.scan_value.trim())return flash('Scan an IMEI or serial number.','error');
-   if(stoBatch.some(x=>x.scan_value.toLowerCase()===stoScan.scan_value.trim().toLowerCase()))return flash('Device already in STO batch.','error');
-   setStoBatch(v=>[...v,{...stoScan,scan_value:stoScan.scan_value.trim()}]);setStoScan({scan_value:'',physical_condition:'good'});
+   const scanValue=stoScan.scan_value.trim();
+   if(!scanValue)return flash('Scan an IMEI or serial number.','error');
+   if(stoBatch.some(x=>x.scan_value.toLowerCase()===scanValue.toLowerCase()))return flash('Device already in STO batch.','error');
+   const sourceDevice=inventory.find(d=>d.site_code===site&&d.owner_department===source&&(String(d.serial||'').toLowerCase()===scanValue.toLowerCase()||String(d.imei||'').toLowerCase()===scanValue.toLowerCase()));
+   if(!sourceDevice)return flash('Device not found in the selected source inventory.','error');
+   if(!sourceDevice.product_id)return flash('This device has no Product ID mapped in the source inventory. Correct the product mapping before creating the STO.','error');
+   setStoBatch(v=>[...v,{...stoScan,scan_value:scanValue,product_id:sourceDevice.product_id,product_name:sourceDevice.product_name}]);setStoScan({scan_value:'',physical_condition:'good'});
  };
  const validateStoFile=async file=>{
    const rows=csvParse(await file.text()),errs=[],items=[];
-   rows.slice(1).forEach((r,i)=>{if(r.length<3)errs.push(`Row ${i+2}: expected IMEI, Serial, Physical Condition.`);
-    else if(!r[0]&&!r[1])errs.push(`Row ${i+2}: IMEI or serial is required.`);
-    else if(!CONDITIONS.includes(r[2].toLowerCase()))errs.push(`Row ${i+2}: invalid physical condition.`);
-    else items.push({scan_value:r[1]||r[0],physical_condition:r[2].toLowerCase()});});
+   rows.slice(1).forEach((r,i)=>{
+    const row=i+2,scanValue=r[1]||r[0],productId=(r[2]||'').trim(),condition=(r[3]||'').toLowerCase();
+    if(r.length<4)errs.push(`Row ${row}: expected IMEI, Serial, Product ID, Physical Condition.`);
+    else if(!r[0]&&!r[1])errs.push(`Row ${row}: IMEI or serial is required.`);
+    else if(!productId)errs.push(`Row ${row}: Product ID is required.`);
+    else if(!CONDITIONS.includes(condition))errs.push(`Row ${row}: invalid physical condition.`);
+    else {
+      const sourceDevice=inventory.find(d=>d.site_code===site&&d.owner_department===source&&(String(d.serial||'').toLowerCase()===String(scanValue).toLowerCase()||String(d.imei||'').toLowerCase()===String(scanValue).toLowerCase()));
+      if(!sourceDevice)errs.push(`Row ${row}: device ${scanValue} is not present in the selected source inventory.`);
+      else if(!sourceDevice.product_id)errs.push(`Row ${row}: source device ${scanValue} has no Product ID mapped.`);
+      else if(String(sourceDevice.product_id).toLowerCase()!==productId.toLowerCase())errs.push(`Row ${row}: Product ID does not match the source inventory record for ${scanValue}. Expected ${sourceDevice.product_id}.`);
+      else items.push({scan_value:scanValue,product_id:sourceDevice.product_id,physical_condition:condition});
+    }
+   });
    setBulkErrors(errs);setStoBatch(items);if(!errs.length&&items.length)setStep(4);
  };
  const submitSto=async()=>{
@@ -139,8 +153,8 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
     {step===2&&<div className="ol-form-grid">{[['scan','Single / multi-device scan'],['select','Select from inventory'],['bulk','Bulk spreadsheet upload']].map(([v,l])=><button key={v} className={stoMode===v?cls.btn:cls.secondary} onClick={()=>setStoMode(v)}>{l}</button>)}<div className="ol-form-actions"><button className={cls.secondary} onClick={()=>setStep(1)}>Back</button><button className={cls.btn} onClick={()=>setStep(3)}>Continue</button></div></div>}
     {step===3&&stoMode==='scan'&&<><div className="ol-form-grid"><Field label="IMEI / serial scan"><input value={stoScan.scan_value} onChange={e=>setStoScan(v=>({...v,scan_value:e.target.value}))} placeholder="Scan either identifier"/></Field><Field label="Physical condition at dispatch"><Select value={stoScan.physical_condition} onChange={v=>setStoScan(x=>({...x,physical_condition:v}))}>{CONDITIONS.map(c=><option key={c} value={c}>{human(c)}</option>)}</Select></Field><div className="ol-form-actions"><button className={cls.btn} onClick={addStoDevice}><Plus size={15}/> Add to STO</button></div></div><div className="ol-sto-scan-list"><b>STO batch · {stoBatch.length}</b>{stoBatch.map((d,i)=><div className="ol-sto-scan-item" key={i}><span>{d.scan_value} · {human(d.physical_condition)}</span><button onClick={()=>setStoBatch(v=>v.filter((_,j)=>j!==i))}><Trash2 size={14}/></button></div>)}</div><button className={cls.btn} disabled={!stoBatch.length} onClick={()=>setStep(4)}>Review devices</button></>}
     {step===3&&stoMode==='select'&&<><div className="ol-sto-scan-list">{available.map(d=><label className="ol-stock-check" key={d.serial}><input type="checkbox" checked={stoBatch.some(x=>x.scan_value===d.serial)} onChange={e=>setStoBatch(v=>e.target.checked?[...v,{scan_value:d.serial,physical_condition:d.physical_condition}]:v.filter(x=>x.scan_value!==d.serial))}/><span><b>{d.serial}</b><small>{d.imei||'—'} · {d.product_name||d.make+' '+d.model} · {human(d.physical_condition)}</small></span></label>)}{!available.length&&<Notice>No available devices in the selected source inventory.</Notice>}</div><button className={cls.btn} disabled={!stoBatch.length} onClick={()=>setStep(4)}>Review {stoBatch.length} selected</button></>}
-    {step===3&&stoMode==='bulk'&&<div className="ol-form-grid"><button className={cls.secondary} onClick={()=>downloadCsv('HHD-STO-Template.csv',[['IMEI','Serial','Physical Condition'],['356789012345671','TC21-001','good']])}><Download size={15}/> Download Excel-compatible CSV template</button><Field label="Upload completed template (.csv)"><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&validateStoFile(e.target.files[0])}/></Field>{bulkErrors.map((e,i)=><Notice key={i} error>{e}</Notice>)}<button className={cls.secondary} onClick={()=>setStep(2)}>Back</button></div>}
-    {step===4&&<><div className="ol-review-card"><b>{human(source)} · {site} → {human(toDepartment)} · {toSite}</b>{stoBatch.map((d,i)=><div key={i}><span>{d.scan_value}</span><b>{human(d.physical_condition)}</b></div>)}</div><div className="ol-form-actions"><button className={cls.secondary} onClick={()=>setStep(3)}>Back</button><button className={cls.btn} disabled={busy||!stoBatch.length} onClick={submitSto}>Create and dispatch STO</button></div></>}
+    {step===3&&stoMode==='bulk'&&<div className="ol-form-grid"><button className={cls.secondary} onClick={()=>downloadCsv('HHD-STO-Template.csv',[['IMEI','Serial','Product ID','Physical Condition'],['356789012345671','TC21-001',inventory.find(d=>d.owner_department===source&&d.site_code===site)?.product_id||'','good']])}><Download size={15}/> Download Excel-compatible CSV template</button><Field label="Upload completed template (.csv)"><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&validateStoFile(e.target.files[0])}/></Field>{bulkErrors.map((e,i)=><Notice key={i} error>{e}</Notice>)}<button className={cls.secondary} onClick={()=>setStep(2)}>Back</button></div>}
+    {step===4&&<><div className="ol-review-card"><b>{human(source)} · {site} → {human(toDepartment)} · {toSite}</b>{stoBatch.map((d,i)=><div key={i}><span>{d.scan_value} · Product ID: {d.product_id||'—'}</span><b>{human(d.physical_condition)}</b></div>)}</div><div className="ol-form-actions"><button className={cls.secondary} onClick={()=>setStep(3)}>Back</button><button className={cls.btn} disabled={busy||!stoBatch.length} onClick={submitSto}>Create and dispatch STO</button></div></>}
    </>}
   </Card>}
   {view==='requests'&&<Card title="IT device requests" subtitle="Only Custodians can submit requests. Site IT processes requests and creates the STO from its inventory.">
