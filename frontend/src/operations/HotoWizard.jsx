@@ -330,14 +330,40 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     }
   };
 
-  const validateTakeoverHolder = (rawId) => {
+  const validateTakeoverHolder = async (rawId) => {
     const scannedId = text(rawId).toUpperCase();
-    const recordedId = text(currentHolder?.employee_id).toUpperCase();
-    if (!scannedId) return fail('Scan or enter the current GC / TL holder ID.');
-    if (!recordedId || scannedId !== recordedId) return fail('GC / TL ID does not match the current recorded HHD holder.');
-    setTargetScan(scannedId);
+    const recordedEmployeeId = text(currentHolder?.employee_id).toUpperCase();
+    if (!scannedId) return fail('Scan or enter the current GC / TL Employee ID or Valinor ID.');
+    if (!recordedEmployeeId) return fail('The recorded HHD holder has no canonical Employee ID. Ask the Asset Manager to verify the HR master.');
+
+    setBusy(true);
     clearMessages();
-    submitTransaction({ device, holderVerified: true });
+    try {
+      // Resolve the canonical holder from the site-scoped HR master.
+      // Employee ID remains the canonical HOTO identity; Valinor ID is an accepted scan alias.
+      const workers = await operationsApi.listOffrollWorkers(site);
+      const holder = (Array.isArray(workers) ? workers : []).find(
+        (worker) => text(worker.employee_id).toUpperCase() === recordedEmployeeId
+      );
+      if (!holder) {
+        fail('The recorded HHD holder could not be matched to the current site HR master. Refresh HR data or contact the Asset Manager.');
+        return;
+      }
+      const acceptedIds = [
+        text(holder.employee_id).toUpperCase(),
+        text(holder.valinor_id).toUpperCase(),
+      ].filter(Boolean);
+      if (!acceptedIds.includes(scannedId)) {
+        fail('GC / TL ID does not match the current recorded HHD holder. Scan either their Employee ID or Valinor ID.');
+        return;
+      }
+      setTargetScan(scannedId);
+      await submitTransaction({ device, holderVerified: true });
+    } catch (error) {
+      fail(error.message || 'Unable to verify the current holder against the HR master.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submitTransaction = async (context = {}) => {
@@ -504,7 +530,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         <p className="hw-subtitle">Verify that the person returning this HHD matches its current recorded holder.</p>
         <div className="hw-card">
           <div className="hw-current-holder"><small>RECORDED HHD HOLDER</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'}</span></div>
-          <HotoScanField id="hoto-takeover-holder-id" label="GC / TL Employee ID" value={targetScan} onChange={setTargetScan} placeholder="Scan or enter current holder ID" onSubmit={() => validateTakeoverHolder(targetScan)} onScan={(value) => validateTakeoverHolder(value)} busy={busy}/>
+          <HotoScanField id="hoto-takeover-holder-id" label="GC / TL Employee ID or Valinor ID" value={targetScan} onChange={setTargetScan} placeholder="Scan Employee ID or Valinor ID" onSubmit={() => validateTakeoverHolder(targetScan)} onScan={(value) => validateTakeoverHolder(value)} busy={busy}/>
           {actionButton('Verify holder ID', () => validateTakeoverHolder(targetScan), !text(targetScan))}
         </div>
       </section>}
