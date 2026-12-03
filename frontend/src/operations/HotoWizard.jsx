@@ -358,7 +358,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         return;
       }
       setTargetScan(scannedId);
-      submitTransaction({ device, holderVerified: true });
+      await submitTransaction({ device, holderVerified: true });
     } catch (error) {
       fail(error.message || 'Unable to verify the current holder against the HR master.');
     } finally {
