@@ -36,7 +36,6 @@ function Button({ children, onClick, disabled, tone = 'primary', type = 'button'
 function BatchCamera({ onScan, enabled }) {
   const [open, setOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
-  const videoRef = useState(null);
   const videoEl = useRef(null);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
