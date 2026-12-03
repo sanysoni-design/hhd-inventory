@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowLeftRight, CheckCircle2, History, Package,
   RefreshCw, ScanLine, ShieldAlert, Smartphone, Users, Wrench
@@ -33,12 +33,46 @@ function Field({ label, children }) { return <label className="ol-field"><span>{
 function Button({ children, onClick, disabled, tone = 'primary', type = 'button' }) {
   return <button type={type} className={`ol-button ol-button-${tone}`} onClick={onClick} disabled={disabled}>{children}</button>;
 }
-function ScanInput({ value, onChange, placeholder, required = false }) {
-  return <div className="ol-scan-control"><div className="ol-scan-input-wrap">
-    <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
-      autoComplete="off" autoCapitalize="characters" spellCheck="false" required={required}/>
-    <span className="ol-scan-camera-btn" aria-hidden="true"><ScanLine size={17}/></span>
-  </div></div>;
+function BatchCamera({ onScan, enabled }) {
+  const [open, setOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoEl = useRef(null);
+  const onScanRef = useRef(onScan);
+  onScanRef.current = onScan;
+  useEffect(() => { if (enabled) setOpen(true); else setOpen(false); }, [enabled]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true, stream = null, frame = null, lastValue = '', lastAt = 0;
+    const stop = () => { if (frame) cancelAnimationFrame(frame); if (stream) stream.getTracks().forEach(t => t.stop()); if (videoEl.current) videoEl.current.srcObject = null; };
+    const run = async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and camera permission. Use manual entry or a USB/Bluetooth scanner.');
+        if (!('BarcodeDetector' in window)) throw new Error('Automatic barcode recognition is unavailable in this browser. Use manual entry or a USB/Bluetooth scanner.');
+        const detector = new window.BarcodeDetector({formats:['code_128','code_39','ean_13','ean_8','qr_code','upc_a','upc_e','itf']});
+        stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
+        if (!active) { stream.getTracks().forEach(t=>t.stop()); return; }
+        videoEl.current.srcObject = stream; await videoEl.current.play();
+        const scan = async () => {
+          if (!active || !videoEl.current) return;
+          try {
+            const found = await detector.detect(videoEl.current), value = found?.[0]?.rawValue?.trim();
+            if (value) {
+              const now = Date.now();
+              if (value !== lastValue || now-lastAt > 1800) { lastValue=value; lastAt=now; onScanRef.current(value); }
+            }
+          } catch (e) { setCameraError(e.message || 'Barcode scan failed.'); }
+          if (active) frame = requestAnimationFrame(scan);
+        };
+        scan();
+      } catch (e) { setCameraError(e.message || 'Camera could not be started.'); setOpen(false); }
+    };
+    run(); return () => { active=false; stop(); };
+  }, [open]);
+  return <div className="ol-form-note">
+    <button type="button" className="ol-button ol-button-secondary" onClick={()=>{setCameraError('');setOpen(v=>!v);}}><ScanLine size={16}/>{open?'Close camera':'Open camera scanner'}</button>
+    {open && <div className="ol-camera-panel"><video ref={videoEl} muted playsInline/><small>Camera stays active for consecutive scans. Move the next barcode into view after each scan.</small></div>}
+    {cameraError && <small className="ol-scan-error">{cameraError}</small>}
+  </div>;
 }
 
 export default function CustodyWorkspace({
@@ -51,7 +85,10 @@ export default function CustodyWorkspace({
   const [devices, setDevices] = useState([]);
   const [events, setEvents] = useState([]);
   const [verifyScan, setVerifyScan] = useState('');
+  const [verifyBatch, setVerifyBatch] = useState([]);
   const [verifyNotes, setVerifyNotes] = useState('');
+  const [verifyStarted, setVerifyStarted] = useState(false);
+  const [verifyConditionConfirmed, setVerifyConditionConfirmed] = useState(false);
   const [swapScan, setSwapScan] = useState('');
   const [swapHolder, setSwapHolder] = useState('');
   const [swapCurrent, setSwapCurrent] = useState(null);
@@ -111,15 +148,41 @@ export default function CustodyWorkspace({
     } finally { setBusy(false); }
   };
 
+  const addVerifyScan = (raw) => {
+    const value=String(raw||'').trim();
+    if (!value) return;
+    setVerifyBatch(rows => rows.some(x=>x.scan.toUpperCase()===value.toUpperCase()) ? rows : [...rows,{scan:value,status:'queued'}]);
+    setVerifyScan('');
+    setError('');
+    setNotice(`${value} added to verification batch.`);
+  };
   const verify = async (e) => {
     e.preventDefault();
-    if (!verifyScan.trim()) return setError('Scan HHD IMEI / Serial first.');
-    if (!activeShifts.length) return setError('No shift is active according to the server clock. Refresh and retry.');
-    const result = await act(() => operationsApi.verifyCustodianHhd(site, verifyScan.trim(), selectedShift, verifyNotes),
-      (r) => r.status === 'already_verified'
-        ? `${r.serial} is already verified — Ready to Deploy. No duplicate verification was created.`
-        : `${r.serial} physically verified. Ready to Deploy; no Custodian assignment was created.`);
-    if (result) { setVerifyScan(''); setVerifyNotes(''); }
+    if (verifyScan.trim()) addVerifyScan(verifyScan);
+    const pending=[...verifyBatch];
+    if (verifyScan.trim() && !pending.some(x=>x.scan.toUpperCase()===verifyScan.trim().toUpperCase())) pending.push({scan:verifyScan.trim(),status:'queued'});
+    if (!pending.length) return setError('Scan or enter at least one HHD first.');
+    if (!selectedShift) return setError('Select an active shift before submitting the batch.');
+    if (!verifyConditionConfirmed) return setError('Confirm that every device in this batch is physically Good and functionally Working.');
+    setBusy(true); setError(''); setNotice('');
+    let completed=0, failures=[];
+    for (const row of pending) {
+      try {
+        const result=await operationsApi.verifyCustodianHhd(site,row.scan,selectedShift,verifyNotes);
+        completed++;
+        setVerifyBatch(rows=>rows.filter(x=>x.scan.toUpperCase()!==row.scan.toUpperCase()));
+        if (result?.status==='already_verified') failures.push(`${row.scan}: already verified`);
+      } catch(err) { failures.push(`${row.scan}: ${err.message||'rejected'}`); }
+    }
+    setVerifyScan('');
+    setVerifyConditionConfirmed(false);
+    setBusy(false);
+    if (completed) {
+      setNotice(`${completed} device(s) processed successfully.${failures.length? ' '+failures.join(' | '):''}`);
+      try { await refresh(); if(onRefresh) await onRefresh(); } catch {}
+    }
+    if (failures.length && !completed) setError(failures.join(' | '));
+    else if (failures.length) setError(`Some scans need attention: ${failures.join(' | ')}`);
   };
 
   const lookupSwapDevice = async () => {
@@ -200,24 +263,30 @@ export default function CustodyWorkspace({
       <header className="ol-panel-head"><div><h3>Server shift context</h3><p>Database time · {shiftInfo?.timezone || 'Asia/Kolkata'} · {shiftInfo?.local_time || 'Loading server time…'}</p></div>
         <button className="ol-button ol-button-secondary" type="button" onClick={() => refresh().catch((e) => setError(e.message))} disabled={busy}><RefreshCw size={14}/> Refresh</button>
       </header>
-      <div className="ol-form-grid ol-form-compact">
-        <label className="ol-field">Active shift(s)
-          <select value={selectedShift} onChange={(e) => setSelectedShift(e.target.value)} disabled={activeShifts.length <= 1}>
-            <option value="">{activeShifts.length > 1 ? 'Select active shift' : activeShifts.length === 1 ? 'Auto-selected' : 'No active shift'}</option>
-            {activeShifts.map((s) => <option key={s.code} value={s.code}>Shift {s.code} · {s.start}–{s.end}</option>)}
+      {!verifyStarted ? <div className="ol-form-grid ol-form-compact">
+        <label className="ol-field">Select verification shift
+          <select value={selectedShift} onChange={(e) => setSelectedShift(e.target.value)} disabled={activeShifts.length===1}>
+            <option value="">{activeShifts.length>1?'Select active shift':activeShifts.length===1?'Auto-selected':'No active shift'}</option>
+            {activeShifts.map(s=><option key={s.code} value={s.code}>Shift {s.code} · {s.start}–{s.end}</option>)}
           </select>
         </label>
-        <div className="ol-form-note">Verification context is separate from deployment shift. At overlap, a returned HHD inherits its previous shift if active; a new STO receipt requires you to select A or B.</div>
-      </div>
+        <div className="ol-form-note">{activeShifts.length===1?'Only one shift is active; it has been auto-selected.':activeShifts.length>1?'Multiple shifts overlap. Select the shift for this verification batch.':'No active shift is available.'}</div>
+        <div className="ol-form-actions"><Button disabled={!selectedShift||busy} onClick={()=>setVerifyStarted(true)}>Continue to scanning</Button></div>
+      </div> : <div className="ol-form-actions"><strong>Selected: Shift {selectedShift}</strong><Button tone="secondary" onClick={()=>{setVerifyStarted(false);setVerifyBatch([]);setVerifyScan('');}}>Change shift</Button></div>}
     </section>}
 
-    {tab === 'verify' && canCollect && <Panel title="Custodian physical verification" subtitle="Scan only after the HHD is physically back in unheld Operations inventory. This creates a verification record, not a device assignment.">
+    {tab === 'verify' && canCollect && verifyStarted && <Panel title="Custodian physical verification" subtitle="Scan HHDs after they are physically back in unheld Operations inventory. Scans are queued and processed together when submitted.">
       <form className="ol-form-grid" onSubmit={verify}>
-        <Field label="Scan HHD IMEI / Asset Serial"><ScanInput value={verifyScan} onChange={setVerifyScan} placeholder="Scan HHD barcode using USB / Bluetooth scanner" required/></Field>
-        <Field label="Verification remarks (optional)"><input value={verifyNotes} onChange={(e) => setVerifyNotes(e.target.value)} placeholder="Physical check / observed condition"/></Field>
-        <div className="ol-form-actions"><Button type="submit" disabled={busy || !verifyScan.trim() || !activeShifts.length}><ScanLine size={16}/> {busy ? 'Verifying…' : 'Verify physical presence'}</Button></div>
+        <Field label="Scan HHD IMEI / Asset Serial">
+          <input autoFocus value={verifyScan} onChange={e=>setVerifyScan(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addVerifyScan(verifyScan);}}} placeholder="Scan barcode or type IMEI / serial, then press Enter" autoComplete="off" autoCapitalize="characters" spellCheck="false"/>
+        </Field>
+        <BatchCamera enabled={verifyStarted} onScan={addVerifyScan}/>
+        <label className="ol-field"><span>Condition confirmation</span><span><input type="checkbox" checked={verifyConditionConfirmed} onChange={e=>setVerifyConditionConfirmed(e.target.checked)}/> I physically checked every device in this batch: Physical condition is Good and functional condition is Working.</span></label>
+        <Field label="Verification remarks (optional)"><input value={verifyNotes} onChange={e=>setVerifyNotes(e.target.value)} placeholder="Physical check / observed condition"/></Field>
+        <div className="ol-form-note"><strong>Batch · {verifyBatch.length} device(s)</strong>{verifyBatch.map((row,i)=><div key={row.scan} className="ol-sto-scan-item"><span>{i+1}. {row.scan}</span><button type="button" onClick={()=>setVerifyBatch(v=>v.filter(x=>x.scan!==row.scan))}>Remove</button></div>)}</div>
+        <div className="ol-form-actions"><Button type="submit" disabled={busy||(!verifyBatch.length&&!verifyScan.trim())||!verifyConditionConfirmed}>{busy?'Submitting…':`Submit batch (${verifyBatch.length+(verifyScan.trim()?1:0)})`}</Button></div>
       </form>
-      <div className="ol-form-note">A duplicate scan returns “Already verified — Ready to Deploy” without another event. Devices with an active GC/TL assignment or a damaged condition are rejected.</div>
+      <div className="ol-form-note">Camera remains open for consecutive scans. Manual entry and USB/Bluetooth scanners are also supported. The system reports individual failures without discarding successful scans.</div>
     </Panel>}
 
     {tab === 'swap' && canCollect && <Panel title="Custodian-only mid-shift swap" subtitle="The existing deployment shift and business date are inherited. No new shift is selected and no new verification cycle is opened.">
