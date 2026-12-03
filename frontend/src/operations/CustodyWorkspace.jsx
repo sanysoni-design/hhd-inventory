@@ -89,6 +89,7 @@ export default function CustodyWorkspace({
   const [verifyBatch, setVerifyBatch] = useState([]);
   const [verifyNotes, setVerifyNotes] = useState('');
   const [verifyStarted, setVerifyStarted] = useState(false);
+  const [verifyConditionConfirmed, setVerifyConditionConfirmed] = useState(false);
   const [swapScan, setSwapScan] = useState('');
   const [swapHolder, setSwapHolder] = useState('');
   const [swapCurrent, setSwapCurrent] = useState(null);
@@ -163,6 +164,7 @@ export default function CustodyWorkspace({
     if (verifyScan.trim() && !pending.some(x=>x.scan.toUpperCase()===verifyScan.trim().toUpperCase())) pending.push({scan:verifyScan.trim(),status:'queued'});
     if (!pending.length) return setError('Scan or enter at least one HHD first.');
     if (!selectedShift) return setError('Select an active shift before submitting the batch.');
+    if (!verifyConditionConfirmed) return setError('Confirm that every device in this batch is physically Good and functionally Working.');
     setBusy(true); setError(''); setNotice('');
     let completed=0, failures=[];
     for (const row of pending) {
@@ -174,6 +176,7 @@ export default function CustodyWorkspace({
       } catch(err) { failures.push(`${row.scan}: ${err.message||'rejected'}`); }
     }
     setVerifyScan('');
+    setVerifyConditionConfirmed(false);
     setBusy(false);
     if (completed) {
       setNotice(`${completed} device(s) processed successfully.${failures.length? ' '+failures.join(' | '):''}`);
@@ -279,9 +282,10 @@ export default function CustodyWorkspace({
           <input autoFocus value={verifyScan} onChange={e=>setVerifyScan(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addVerifyScan(verifyScan);}}} placeholder="Scan barcode or type IMEI / serial, then press Enter" autoComplete="off" autoCapitalize="characters" spellCheck="false"/>
         </Field>
         <BatchCamera enabled={verifyStarted} onScan={addVerifyScan}/>
+        <label className="ol-field"><span>Condition confirmation</span><span><input type="checkbox" checked={verifyConditionConfirmed} onChange={e=>setVerifyConditionConfirmed(e.target.checked)}/> I physically checked every device in this batch: Physical condition is Good and functional condition is Working.</span></label>
         <Field label="Verification remarks (optional)"><input value={verifyNotes} onChange={e=>setVerifyNotes(e.target.value)} placeholder="Physical check / observed condition"/></Field>
         <div className="ol-form-note"><strong>Batch · {verifyBatch.length} device(s)</strong>{verifyBatch.map((row,i)=><div key={row.scan} className="ol-sto-scan-item"><span>{i+1}. {row.scan}</span><button type="button" onClick={()=>setVerifyBatch(v=>v.filter(x=>x.scan!==row.scan))}>Remove</button></div>)}</div>
-        <div className="ol-form-actions"><Button type="submit" disabled={busy||(!verifyBatch.length&&!verifyScan.trim())}>{busy?'Submitting…':`Submit batch (${verifyBatch.length+(verifyScan.trim()?1:0)})`}</Button></div>
+        <div className="ol-form-actions"><Button type="submit" disabled={busy||(!verifyBatch.length&&!verifyScan.trim())||!verifyConditionConfirmed}>{busy?'Submitting…':`Submit batch (${verifyBatch.length+(verifyScan.trim()?1:0)})`}</Button></div>
       </form>
       <div className="ol-form-note">Camera remains open for consecutive scans. Manual entry and USB/Bluetooth scanners are also supported. The system reports individual failures without discarding successful scans.</div>
     </Panel>}
