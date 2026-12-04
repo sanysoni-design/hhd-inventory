@@ -224,6 +224,11 @@ export const operationsApi = {
     p_status: employee.employment_status || 'active',
   }),
   listRolesAndPermissions: () => rpc('hhd_admin_list_roles_permissions'),
+  listUserPermissionOverrides: (userId) => rpc('hhd_admin_list_user_permission_overrides', { p_user_id: userId }),
+  setUserPermissionOverride: (userId, permissionCode, siteCode, mode, reason, validUntil = null) => rpc('hhd_admin_set_user_permission_override', {
+    p_user_id: userId, p_permission_code: permissionCode, p_site_code: siteCode,
+    p_override_mode: mode, p_reason: reason, p_valid_until: validUntil,
+  }),
   listUsers: (siteCode = '*') => rpc('hhd_admin_list_users', { p_site_code: siteCode }),
   listAuditEvents: (siteCode = '*', limit = 100) => rpc('hhd_admin_list_audit_events', { p_site_code: siteCode, p_limit: limit }),
   listDeviceMovements: (siteCode, search = '', limit = 200) => rpc('hhd_list_device_movement_ledger', {
