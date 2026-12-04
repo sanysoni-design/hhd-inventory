@@ -75,6 +75,16 @@ function BatchCamera({ onScan, enabled }) {
   </div>;
 }
 
+function ScanInput({ value, onChange, placeholder = 'Scan barcode or type value', required = false }) {
+  return (
+    <div className="ol-scan-control">
+      <input value={value} onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder} autoComplete="off" required={required}/>
+      <BatchCamera enabled={false} onScan={onChange}/>
+    </div>
+  );
+}
+
 export default function CustodyWorkspace({
   site, profile, canCollect = false, canView = false, canDamage = false, canRepair = false, onRefresh,
 }) {
