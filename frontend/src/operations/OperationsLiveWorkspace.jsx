@@ -158,6 +158,12 @@ export default function OperationsLiveWorkspace() {
   const [userForm, setUserForm] = useState({ email: '', login_id: '', employee_id: '', full_name: '', role_code: 'assigned_employee', site_code: '', site_codes: [], designation: 'Lead', process: '', password: '' });
   const [roleForm, setRoleForm] = useState({ role_name: '', role_code: '', description: '', scope_type: 'assigned_sites' });
   const [selectedRole, setSelectedRole] = useState('site_lead');
+  const [permissionTab, setPermissionTab] = useState('roles');
+  const [permissionUser, setPermissionUser] = useState('');
+  const [permissionSite, setPermissionSite] = useState('*');
+  const [userOverrides, setUserOverrides] = useState([]);
+  const [overrideLoading, setOverrideLoading] = useState(false);
+
   const [roleAssignmentForm, setRoleAssignmentForm] = useState({ user_id: '', role_code: 'assigned_employee', site_code: '', site_codes: [] });
   const [employeeForm, setEmployeeForm] = useState({ employee_id: '', employee_name: '', site_code: '', designation: 'Lead', process: '', email: '', employment_status: 'active' });
   const [reconcileForm, setReconcileForm] = useState({ device_serial: '', site_code: '', owner_department: 'operations', stock_state: 'available', physical_condition: 'good', functional_condition: 'working', reason: '' });
@@ -428,6 +434,28 @@ export default function OperationsLiveWorkspace() {
       const data = await operationsApi.listRolesAndPermissions();
       setRoleData(data); setSelectedRole(result.role_code);
     } catch (e2) { flash(e2.message || 'Role creation failed.', 'error'); }
+  };
+
+
+  const loadUserOverrides = async (userId) => {
+    if (!userId) { setUserOverrides([]); return; }
+    setOverrideLoading(true);
+    try {
+      const rows = await operationsApi.listUserPermissionOverrides(userId);
+      setUserOverrides(Array.isArray(rows) ? rows : []);
+    } catch (e) { flash(e.message || 'Unable to load user overrides.', 'error'); }
+    finally { setOverrideLoading(false); }
+  };
+
+  const saveUserOverride = async (permissionCode, mode) => {
+    if (!permissionUser) return flash('Select a user first.', 'error');
+    const reason = window.prompt('Reason for this user-level permission change:');
+    if (!reason || !reason.trim()) return;
+    try {
+      await operationsApi.setUserPermissionOverride(permissionUser, permissionCode, permissionSite, mode, reason.trim());
+      await loadUserOverrides(permissionUser);
+      flash('User-level permission updated.');
+    } catch (e) { flash(e.message || 'User permission update failed.', 'error'); }
   };
 
   const savePermission = async (grant, isAllowed, scope) => {
@@ -721,12 +749,38 @@ export default function OperationsLiveWorkspace() {
             <div className="ol-form-actions"><Button type="submit" disabled={busy || !roleAssignmentForm.user_id}>Assign role to selected sites</Button></div>
           </form>
         </Panel>}
-        <Panel title="Detailed permission matrix" subtitle="Permission changes are saved to PostgreSQL and enforced again by database functions.">
+        <Panel title="Role & User Permission Studio" subtitle="Configure role defaults and individual user exceptions. User overrides are site-scoped and audited.">
+          <div className="ol-toolbar">
+            <button type="button" className={permissionTab === 'roles' ? 'ol-button ol-button-primary' : 'ol-button ol-button-secondary'} onClick={() => setPermissionTab('roles')}>Role defaults</button>
+            <button type="button" className={permissionTab === 'users' ? 'ol-button ol-button-primary' : 'ol-button ol-button-secondary'} onClick={() => setPermissionTab('users')}>User-level access</button>
+          </div>
+          {permissionTab === 'users' && <>
+            <div className="ol-form-grid ol-form-compact">
+              <Field label="Select application user"><select value={permissionUser} onChange={async (e) => { setPermissionUser(e.target.value); await loadUserOverrides(e.target.value); }}><option value="">Choose user</option>{users.filter((u) => u.account_status === 'active').map((u) => <option key={u.user_id} value={u.user_id}>{u.full_name} · {u.login_id}</option>)}</select></Field>
+              <Field label="Override site scope"><select value={permissionSite} onChange={setPermissionSite}><option value="*">All assigned sites (global override)</option>{siteOptions.map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
+            </div>
+            <div className="ol-form-note">Inherit uses the role default. Allow grants an exception within the user's assigned-site boundary. Deny blocks the action for this user and site. Every change requires a reason.</div>
+            {permissionUser && <div className="ol-permission-groups">
+              {roleData.permissions.filter((p) => p.module_code !== 'distribution').map((p) => {
+                const override = userOverrides.find((x) => x.permission_code === p.permission_code && x.site_code === permissionSite);
+                const mode = override?.override_mode || 'inherit';
+                return <div className="ol-permission-row" key={p.permission_code}>
+                  <div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} · Role default: {selectedRoleGrants[p.permission_code]?.is_allowed ? 'Allow' : 'Deny'}</small></div>
+                  <select value={mode} disabled={!can('admin_roles','manage_permissions') || overrideLoading} onChange={(e) => saveUserOverride(p.permission_code,e.target.value)}>
+                    <option value="inherit">Inherit role</option><option value="allow">Allow user</option><option value="deny">Deny user</option>
+                  </select>
+                </div>;
+              })}
+            </div>}
+          </>}
+          {permissionTab === 'roles' && <>
+
           <div className="ol-toolbar"><label>Role<select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>{roleData.roles.filter((r) => isAdmin || r.role_code !== 'admin').map((r) => <option key={r.role_code} value={r.role_code}>{roleName(r.role_code)}</option>)}</select></label></div>
           <div className="ol-permission-groups">{roleData.permissions.filter((p) => p.module_code !== 'distribution').map((p) => {
             const grant = selectedRoleGrants[p.permission_code] || { permission_code: p.permission_code, is_allowed: false, data_scope: 'assigned_sites' };
             return <div className="ol-permission-row" key={p.permission_code}><div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} — {p.description}</small></div><label className="ol-toggle"><input type="checkbox" checked={!!grant.is_allowed} onChange={(e) => savePermission(grant, e.target.checked, grant.data_scope)} disabled={!can('admin_roles', 'manage_permissions')}/><span/></label><select value={grant.data_scope || 'assigned_sites'} onChange={(e) => savePermission(grant, !!grant.is_allowed, e.target.value)} disabled={!grant.is_allowed || !can('admin_roles', 'manage_permissions')}><option value="own">Own records</option><option value="assigned_sites">Assigned sites</option><option value="all_sites">All sites</option></select></div>;
           })}</div>
+          </>}
         </Panel>
       </>}
 
