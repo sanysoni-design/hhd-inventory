@@ -768,9 +768,23 @@ export default function OperationsLiveWorkspace() {
                 const mode = override?.override_mode || 'inherit';
                 return <div className="ol-permission-row" key={p.permission_code}>
                   <div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} · Role default: {selectedPermissionRoles.length ? selectedPermissionRoles.map((r) => `${roleName(r.role_code)} (${roleData.role_permissions.some((g) => g.role_code === r.role_code && g.permission_code === p.permission_code && g.is_allowed) ? 'Allow' : 'Deny'})`).join(', ') : 'No active role for this scope'}</small></div>
-                  <select value={mode} disabled={!can('admin_roles','manage_permissions') || overrideLoading} onChange={(e) => saveUserOverride(p.permission_code,e.target.value)}>
-                    <option value="inherit">Inherit role</option><option value="allow">Allow user</option><option value="deny">Deny user</option>
-                  </select>
+                  <div className="ol-access-choice" role="group" aria-label={`Access override for ${p.module_name} ${p.action_name}`}>
+                    {[
+                      { value: 'inherit', title: 'Inherit role', detail: 'Use role defaults', symbol: '↳' },
+                      { value: 'allow', title: 'Allow user', detail: 'Grant this permission', symbol: '✓' },
+                      { value: 'deny', title: 'Deny user', detail: 'Block this permission', symbol: '⊘' },
+                    ].map((choice) => (
+                      <button key={choice.value} type="button"
+                        className={`ol-access-tile ${mode === choice.value ? `is-selected is-${choice.value}` : ''}`}
+                        aria-pressed={mode === choice.value}
+                        disabled={!can('admin_roles','manage_permissions') || overrideLoading}
+                        onClick={() => { if (mode !== choice.value) saveUserOverride(p.permission_code, choice.value); }}>
+                        <span className="ol-access-tile-mark">{choice.symbol}</span>
+                        <span className="ol-access-tile-copy"><strong>{choice.title}</strong><small>{choice.detail}</small></span>
+                        <span className="ol-access-tile-radio">{mode === choice.value ? 'Selected' : ''}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>;
               })}
             </div>}
