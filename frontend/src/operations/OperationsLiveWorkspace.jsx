@@ -451,10 +451,10 @@ export default function OperationsLiveWorkspace() {
 
   const saveUserOverride = async (permissionCode, mode) => {
     if (!permissionUser) return flash('Select a user first.', 'error');
-    const reason = window.prompt('Reason for this user-level permission change:');
-    if (!reason || !reason.trim()) return;
+    // Keep the audit trail without interrupting the admin with a reason prompt.
+    const auditReason = 'Updated through User Access permission tiles';
     try {
-      await operationsApi.setUserPermissionOverride(permissionUser, permissionCode, permissionSite, mode, reason.trim());
+      await operationsApi.setUserPermissionOverride(permissionUser, permissionCode, permissionSite, mode, auditReason);
       await loadUserOverrides(permissionUser);
       flash('User-level permission updated.');
     } catch (e) { flash(e.message || 'User permission update failed.', 'error'); }
