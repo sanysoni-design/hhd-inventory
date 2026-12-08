@@ -177,6 +177,8 @@ export default function OperationsLiveWorkspace() {
   const isAdmin = currentRoles.some((r) => r.role_code === 'admin');
   const siteOptions = sites.map((s) => s.site_code);
   const selectedRoleGrants = useMemo(() => Object.fromEntries(roleData.role_permissions.filter((g) => g.role_code === selectedRole).map((g) => [g.permission_code, g])), [roleData, selectedRole]);
+  const selectedPermissionUser = users.find((u) => u.user_id === permissionUser);
+  const selectedPermissionRoles = (selectedPermissionUser?.roles || []).filter((r) => permissionSite === '*' || r.site_code === '*' || r.site_code === permissionSite);
   const latestSuccessfulHrRun = hrRuns.find((run) => run.status === 'success') || null;
 
   const flash = (message, kind = 'success') => {
@@ -765,7 +767,7 @@ export default function OperationsLiveWorkspace() {
                 const override = userOverrides.find((x) => x.permission_code === p.permission_code && x.site_code === permissionSite);
                 const mode = override?.override_mode || 'inherit';
                 return <div className="ol-permission-row" key={p.permission_code}>
-                  <div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} · Role default: {selectedRoleGrants[p.permission_code]?.is_allowed ? 'Allow' : 'Deny'}</small></div>
+                  <div><strong>{p.module_name} · {p.action_name}</strong><small>{p.permission_code} · Role default: {selectedPermissionRoles.length ? selectedPermissionRoles.map((r) => `${roleName(r.role_code)} (${roleData.role_permissions.some((g) => g.role_code === r.role_code && g.permission_code === p.permission_code && g.is_allowed) ? 'Allow' : 'Deny'})`).join(', ') : 'No active role for this scope'}</small></div>
                   <select value={mode} disabled={!can('admin_roles','manage_permissions') || overrideLoading} onChange={(e) => saveUserOverride(p.permission_code,e.target.value)}>
                     <option value="inherit">Inherit role</option><option value="allow">Allow user</option><option value="deny">Deny user</option>
                   </select>
