@@ -13,6 +13,10 @@ declare
   v_site text := coalesce(p_site_code,'');
 begin
   if v_uid is null then return null; end if;
+  if not exists (
+    select 1 from public.app_users au
+    where au.user_id=v_uid and au.account_status='active'
+  ) then return null; end if;
 
   select ap.permission_code into v_permission
   from public.app_permissions ap
