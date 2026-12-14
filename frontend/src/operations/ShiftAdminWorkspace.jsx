@@ -58,7 +58,7 @@ export default function ShiftAdminWorkspace({ site, onSaved }) {
         throw new Error('Configure Shift A, B and C exactly once.');
       }
       for (const s of shifts) {
-        if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(s.start) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(s.end) || s.start === s.end) {
+        if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s.start) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s.end) || s.start === s.end) {
           throw new Error(`Shift ${s.code} requires valid, non-identical start and end times.`);
         }
       }
