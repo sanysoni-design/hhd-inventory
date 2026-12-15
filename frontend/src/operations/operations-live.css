@@ -103,3 +103,14 @@
 .ol-access-tile.is-deny .ol-access-tile-mark{background:#ffe2df;color:#b34545}
 @media(max-width:900px){.ol-permission-row{grid-template-columns:1fr}.ol-access-choice{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:520px){.ol-access-choice{grid-template-columns:1fr}.ol-access-tile{min-height:62px;grid-template-rows:auto}.ol-access-tile-mark{grid-row:1}.ol-access-tile-radio{grid-column:2}}
+
+
+/* Current HHD holder register filters */
+.ol-holder-filters { display: grid; grid-template-columns: minmax(220px, 1.7fr) repeat(4, minmax(130px, 1fr)) auto; gap: 12px; align-items: end; margin-bottom: 16px; }
+.ol-holder-filters > label, .ol-holder-search { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ol-holder-filters > label > span, .ol-holder-search > span { color: var(--ol-muted, #778398); font-size: 11px; font-weight: 700; }
+.ol-holder-filters select, .ol-holder-filters input { width: 100%; min-width: 0; min-height: 42px; }
+.ol-holder-search .ol-toolbar { margin: 0; min-height: 42px; }
+.ol-holder-filters .ol-actions-inline { align-self: end; }
+@media (max-width: 1100px) { .ol-holder-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .ol-holder-filters { grid-template-columns: 1fr; } }
