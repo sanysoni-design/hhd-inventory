@@ -551,7 +551,7 @@ export default function OperationsLiveWorkspace() {
   useEffect(() => { if (!nav.some((n) => n.id === page)) setPage('overview'); }, [nav, page]);
 
   const maxWeeklyChanges = Math.max(1, ...((conditionDashboard?.weekly || []).map((w) => Number(w.total_changes) || 0)));
-  const holderRegisterRows = holderRows.filter((d) => {
+  const filteredHolderRows = holderRows.filter((d) => {
     const query = `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase();
     if (!query.includes(search.toLowerCase())) return false;
     const holder = d.current_gc_tl_name ? 'gc_tl' : String(d.current_holder_type || '').toLowerCase().includes('asset') || ['site_it', 'it'].includes(String(d.owner_department || '').toLowerCase()) ? 'asset_manager' : String(d.owner_department || '').toLowerCase() === 'operations' ? 'operations' : 'other';
