@@ -33,7 +33,7 @@ export default function StockControlWorkspace({site,sites=[],roleAssignments=[],
  const canProduct=can('inventory','manage_products'),canAdd=can('inventory','add'),canCreate=can('sto','create')&&can('sto','dispatch'),canReceive=can('sto','receive'),canRequest=can('sto','request');
  const owners=isAdmin?['it','operations']:[...(isSiteIT?['it']:[]),...(isAsset?['operations']:[])];
  const currentProduct=products.find(p=>p.id===scan.product_id);
- const available=inventory.filter(d=>d.owner_department===source&&d.stock_state==='available'&&d.site_code===site);
+ const available=inventory.filter(d=>d.owner_department===source&&['available','quarantined','maintenance'].includes(d.stock_state)&&d.site_code===site);
  const openIncoming=orders.filter(o=>o.to_site_code===site&&['dispatched','partially_received'].includes(o.status)&&((o.to_department==='it'&&(isSiteIT||isAdmin))||(o.to_department==='operations'&&(isAsset||isCustodian||isAdmin))));
  const activeOrder=orders.find(o=>o.id===selectedSto);
  const lines=activeOrder?.lines||[];
