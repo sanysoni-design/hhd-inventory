@@ -374,12 +374,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     if (!activeDevice?.serial) return fail('Device validation is required before confirmation.');
     if (flow === 'handover' && !activeWorker) return fail('GC / TL validation is required before handover.');
     if (flow === 'handover' && !shift) return fail('Select one of the shifts currently active on the server.');
-    if (!['good', 'damaged'].includes(activePhysical) || !['working', 'not_working'].includes(activeFunctional)) {
-      return fail('The HHD condition is missing from the verified device record. Refresh device validation before continuing.');
-    }
-    if (flow === 'handover' && (activePhysical !== 'good' || activeFunctional !== 'working')) {
-      return fail('Only Good + Working HHDs can be deployed. Report damaged or non-working HHDs to Operations Damage Inventory.');
-    }
     setBusy(true);
     clearMessages();
     try {
@@ -547,10 +541,9 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: Operations Inventory</span></div>}
           {deviceSummary}
           <ConditionPicker physical={physical} functional={functional} onPhysical={setPhysical} onFunctional={setFunctional} notes={notes} onNotes={setNotes}/>
-          {flow === 'handover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-error"><ShieldAlert size={17}/><span>Damaged or non-working HHDs cannot be deployed. Use the Custodian damage-report action to move them into Operations Damage Inventory.</span></div>}
           {flow === 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>This HHD will be received into Operations quarantine, not available stock.</span></div>}
           <div className="hw-confirm-meta"><span>{flow === 'takeover' ? `Previous deployment shift: ${device?.deployment_shift_code || 'retained from history'}` : `Deployment shift: ${shift}`}</span><span>Date and time: captured by server at confirmation</span></div>
-          {actionButton(`Confirm ${flow}`, submitTransaction, flow === 'handover' && (physical !== 'good' || functional !== 'working'))}
+          {actionButton(`Confirm ${flow}`, submitTransaction)}
         </div>
       </section>}
 
