@@ -611,6 +611,46 @@ export default function OperationsLiveWorkspace() {
     link.download = `HHD_Holder_Register_${(holderRegisterSite || site || 'site').replace(/[^a-z0-9_-]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   };
+  const exportMovementLedger = async () => {
+    try {
+      setBusy(true);
+      const rows = await operationsApi.exportInventoryLedger(site);
+      const visibleRows = (Array.isArray(rows) ? rows : []).filter((m) =>
+        `${m.device_serial || ''} ${m.imei_number || ''} ${m.event_type || ''} ${m.reference_id || ''} ${m.notes || ''} ${m.current_stock_status || ''} ${m.verification_status || ''}`.toLowerCase().includes(search.toLowerCase())
+      );
+      const columns = [
+        ['Record Type','record_type'],['Ledger ID','ledger_id'],['Date / Time','performed_at'],['Site','site_code'],
+        ['HHD Serial','device_serial'],['IMEI','imei_number'],['Movement / Record Type','event_type'],
+        ['From Department','from_department'],['To Department','to_department'],['From Holder Type','from_holder_type'],
+        ['From Holder ID','from_holder_id'],['To Holder Type','to_holder_type'],['To Holder ID','to_holder_id'],
+        ['Current Owner Department','current_owner_department'],['Current Stock Status','current_stock_status'],
+        ['Verification Status','verification_status'],['Current Holder Type','current_holder_type'],
+        ['Current Holder Employee ID','current_holder_employee_id'],['Event Physical Condition','physical_condition'],
+        ['Event Functional Condition','functional_condition'],['Current Physical Condition','current_physical_condition'],
+        ['Current Functional Condition','current_functional_condition'],['Assignment Status','assignment_status'],
+        ['STO Status','sto_status'],['Reference Type','reference_type'],['Reference ID','reference_id'],
+        ['Remarks','notes'],['Performed By','performed_by_name'],['Performed By User ID','performed_by'],
+        ['Current Position Updated At','current_position_updated_at'],['Metadata','metadata']
+      ];
+      const cell = (value) => {
+        const raw = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+        return `"${raw.replace(/"/g, '""')}"`;
+      };
+      const csvRows = [columns.map(([label]) => cell(label)).join(',')];
+      visibleRows.forEach((row) => csvRows.push(columns.map(([, key]) => cell(row[key])).join(',')));
+      const blob = new Blob([`\\uFEFF${csvRows.join('\\r\\n')}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `HHD_Inventory_Ledger_${String(site || 'site').replace(/[^a-z0-9_-]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      flash(`Exported ${visibleRows.length} ledger and current-status records.`, 'success');
+    } catch (err) {
+      flash(err.message || 'Unable to export inventory ledger.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
   const summary = workspace?.summary || {};
   const primaryRoleName = roleName(primaryRole || roleAssignments[0]?.role_code);
 
@@ -910,7 +950,7 @@ export default function OperationsLiveWorkspace() {
         </Panel>
       </div>}
 
-      {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological, append-only movement and condition history for each device.">
+      {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological movement history plus current stock, verification and custody statuses." action={<Button tone="secondary" onClick={exportMovementLedger} disabled={busy}><Download size={15}/> Export full report</Button>}>
         <div className="ol-toolbar"><Search size={16}/><ScanInput value={search} onChange={setSearch} placeholder="Scan or search Serial / IMEI / event / reference"/><Button tone="secondary" onClick={async () => { const rows = await operationsApi.listDeviceMovements(site, search, 300); setMovementRows(Array.isArray(rows) ? rows : []); }} disabled={busy}>Search ledger</Button></div>
         <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.filter((m) => `${m.device_serial} ${m.imei_number} ${m.event_type} ${m.reference_id} ${m.notes}`.toLowerCase().includes(search.toLowerCase())).map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && <Empty title="No movement history" detail="Device movements will appear after reconciliation, custody, return, HOTO or STO transactions."/>}</div>
       </Panel>}
