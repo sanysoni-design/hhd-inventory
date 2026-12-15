@@ -332,35 +332,23 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
 
   const validateTakeoverHolder = async (rawId) => {
     const scannedId = text(rawId).toUpperCase();
-    const recordedEmployeeId = text(currentHolder?.employee_id).toUpperCase();
+    const acceptedIds = [
+      text(currentHolder?.employee_id).toUpperCase(),
+      text(currentHolder?.valinor_id).toUpperCase(),
+    ].filter(Boolean);
     if (!scannedId) return fail('Scan or enter the current GC / TL Employee ID or Valinor ID.');
-    if (!recordedEmployeeId) return fail('The recorded HHD holder has no canonical Employee ID. Ask the Asset Manager to verify the HR master.');
+    if (!acceptedIds.length) return fail('No Employee ID or Valinor ID was recorded when this HHD was handed over. Contact the Asset Manager to reconcile the holder record.');
+    if (!acceptedIds.includes(scannedId)) {
+      return fail('The scanned ID does not match the Employee ID or Valinor ID recorded at handover.');
+    }
 
     setBusy(true);
     clearMessages();
     try {
-      // Resolve the canonical holder from the site-scoped HR master.
-      // Employee ID remains the canonical HOTO identity; Valinor ID is an accepted scan alias.
-      const workers = await operationsApi.listOffrollWorkers(site);
-      const holder = (Array.isArray(workers) ? workers : []).find(
-        (worker) => text(worker.employee_id).toUpperCase() === recordedEmployeeId
-      );
-      if (!holder) {
-        fail('The recorded HHD holder could not be matched to the current site HR master. Refresh HR data or contact the Asset Manager.');
-        return;
-      }
-      const acceptedIds = [
-        text(holder.employee_id).toUpperCase(),
-        text(holder.valinor_id).toUpperCase(),
-      ].filter(Boolean);
-      if (!acceptedIds.includes(scannedId)) {
-        fail('GC / TL ID does not match the current recorded HHD holder. Scan either their Employee ID or Valinor ID.');
-        return;
-      }
       setTargetScan(scannedId);
       await submitTransaction({ device, holderVerified: true });
     } catch (error) {
-      fail(error.message || 'Unable to verify the current holder against the HR master.');
+      fail(error.message || 'Unable to verify the recorded HHD holder.');
     } finally {
       setBusy(false);
     }
@@ -387,6 +375,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
           shift_code: shift, shift_date: null, transaction_type: 'handover', physical_condition: activePhysical,
           functional_condition: activeFunctional, notes: notes || null,
+          valinor_id: activeWorker.manual_override ? (activeWorker.valinor_id || null) : (activeWorker.valinor_id || null),
           manual_override: Boolean(activeWorker.manual_override),
           manual_worker_name: activeWorker.manual_override ? activeWorker.employee_name : null,
           manual_worker_type: activeWorker.manual_override ? activeWorker.worker_type : null,
