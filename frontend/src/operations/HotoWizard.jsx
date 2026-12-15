@@ -11,7 +11,7 @@ const localDate = () => {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
 const text = (value) => String(value ?? '').trim();
-const pretty = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const pretty = (value) => value === 'damaged' ? 'Bad' : String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, onScan, busy, autoOpen = true }) {
   const [cameraOpen, setCameraOpen] = useState(false);
