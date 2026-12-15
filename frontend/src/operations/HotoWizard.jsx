@@ -11,7 +11,7 @@ const localDate = () => {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
 const text = (value) => String(value ?? '').trim();
-const pretty = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const pretty = (value) => value === 'damaged' ? 'Bad' : String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, onScan, busy, autoOpen = true }) {
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -115,30 +115,6 @@ function SummaryRow({ label, value }) {
   return <div className="hw-summary-row"><span>{label}</span><strong>{value || '—'}</strong></div>;
 }
 
-function ConditionPicker({ physical, functional, onPhysical, onFunctional, notes, onNotes }) {
-  return <div className="hw-condition">
-    <div className="hw-condition-grid">
-      <fieldset>
-        <legend>Physical condition</legend>
-        {['good', 'damaged'].map((value) => <label key={value} className={physical === value ? 'selected' : ''}>
-          <input type="radio" name="hoto-physical" value={value} checked={physical === value} onChange={() => onPhysical(value)}/>
-          <span>{pretty(value)}</span>
-        </label>)}
-      </fieldset>
-      <fieldset>
-        <legend>Functional condition</legend>
-        {['working', 'not_working'].map((value) => <label key={value} className={functional === value ? 'selected' : ''}>
-          <input type="radio" name="hoto-functional" value={value} checked={functional === value} onChange={() => onFunctional(value)}/>
-          <span>{pretty(value)}</span>
-        </label>)}
-      </fieldset>
-    </div>
-    <label className="hw-notes">Remarks <span>Optional</span>
-      <textarea value={notes} onChange={(event) => onNotes(event.target.value)} rows={2} placeholder="Add a short note only when required"/>
-    </label>
-  </div>;
-}
-
 export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const [screen, setScreen] = useState('shift');
   const [shift, setShift] = useState('');
@@ -151,8 +127,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const [workerScan, setWorkerScan] = useState('');
   const [deviceScan, setDeviceScan] = useState('');
   const [targetScan, setTargetScan] = useState('');
-  const [physical, setPhysical] = useState('good');
-  const [functional, setFunctional] = useState('working');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -200,8 +174,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setWorkerScan('');
     setDeviceScan('');
     setTargetScan('');
-    setPhysical('good');
-    setFunctional('working');
     setNotes('');
     setError('');
     setNotice('');
@@ -225,8 +197,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setWorkerScan('');
     setDeviceScan('');
     setTargetScan('');
-    setPhysical('good');
-    setFunctional('working');
     setNotes('');
     setScreen(nextFlow === 'handover' ? 'handover-worker' : 'device');
   };
@@ -246,7 +216,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
             return;
           }
           setToWorker(candidate);
-          setScreen('condition');
+          setScreen('confirm');
         } else {
           setWorker(candidate);
           setScreen('handover-device');
@@ -291,7 +261,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         return;
       }
       setToWorker(candidate);
-      setScreen('condition');
+      setScreen('confirm');
     } else {
       setWorker(candidate);
       setScreen('handover-device');
@@ -318,7 +288,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           fail(`This HHD is currently held by ${result.current_holder?.employee_name || result.current_holder?.employee_id || 'another GC / TL'}. Asset Manager cannot perform a mid-shift swap. Ask the Custodian to complete the swap from the Custodian workspace.`);
           return;
         }
-        await submitTransaction({ device: result.device || result });
+        setScreen('confirm');
       } else if (action === 'takeover') {
         setScreen('takeover-holder');
       }
@@ -346,7 +316,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     clearMessages();
     try {
       setTargetScan(scannedId);
-      await submitTransaction({ device, holderVerified: true });
+      setScreen('confirm');
     } catch (error) {
       fail(error.message || 'Unable to verify the recorded HHD holder.');
     } finally {
@@ -357,8 +327,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const submitTransaction = async (context = {}) => {
     const activeDevice = context.device || device;
     const activeWorker = context.worker || worker;
-    const activePhysical = activeDevice?.physical_condition;
-    const activeFunctional = activeDevice?.functional_condition;
     if (!activeDevice?.serial) return fail('Device validation is required before confirmation.');
     if (flow === 'handover' && !activeWorker) return fail('GC / TL validation is required before handover.');
     if (flow === 'handover' && !shift) return fail('Select one of the shifts currently active on the server.');
@@ -368,13 +336,12 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       if (flow === 'takeover') {
         await operationsApi.takeoverHotoToOperations({
           device_serial: activeDevice.serial, site_code: site, shift_code: null, shift_date: null,
-          physical_condition: activePhysical, functional_condition: activeFunctional, notes: notes || null,
+          notes: notes || null,
         });
       } else {
         await operationsApi.recordHotoTransferV2({
           device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
-          shift_code: shift, shift_date: null, transaction_type: 'handover', physical_condition: activePhysical,
-          functional_condition: activeFunctional, notes: notes || null,
+          shift_code: shift, shift_date: null, transaction_type: 'handover', notes: notes || null,
           valinor_id: activeWorker.manual_override ? (activeWorker.valinor_id || null) : (activeWorker.valinor_id || null),
           manual_override: Boolean(activeWorker.manual_override),
           manual_worker_name: activeWorker.manual_override ? activeWorker.employee_name : null,
@@ -387,18 +354,17 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       setNotice(`${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
       setWorker(null); setToWorker(null); setDevice(null); setCurrentHolder(null);
       setWorkerScan(''); setDeviceScan(''); setTargetScan('');
-      setPhysical('good'); setFunctional('working'); setNotes(''); setDialog(null); setSuccess(null);
       setScreen(completedFlow === 'handover' ? 'handover-worker' : 'device');
     } catch (error) { fail(error.message || 'HOTO transaction failed.'); }
     finally { setBusy(false); }
   };
 
-  const shiftSteps = flow === 'takeover' ? ['HHD', 'GC / TL', 'Condition'] : ['GC / TL', 'HHD', 'Condition'];
+  const shiftSteps = flow === 'takeover' ? ['HHD', 'GC / TL', 'Confirm'] : ['GC / TL', 'HHD', 'Confirm'];
   const activeStep = screen === 'handover-worker' ? 0
     : screen === 'handover-device' ? 1
     : screen === 'device' ? 0
     : screen === 'takeover-holder' ? 1
-    : screen === 'condition' ? shiftSteps.length - 1 : 0;
+    : screen === 'confirm' ? shiftSteps.length - 1 : 0;
 
   const stepTitle = flow === 'takeover' ? 'TAKEOVER' : 'HANDOVER';
   const recipient = flow === 'handover' ? worker : toWorker;
@@ -482,7 +448,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         <div className="hw-step-toolbar">{backButton('handover-worker')}<span className="hw-chip">SHIFT {shift} · HANDOVER</span></div>
         <div className="hw-eyebrow">STEP 2 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
-        <p className="hw-subtitle">Recipient verified. Scan the HHD to check its primary custodian, stock status and current holder.</p>
+        <p className="hw-subtitle">Recipient verified. Scan the HHD to identify its current registered holder and inventory position.</p>
         <div className="hw-card">
           <div className="hw-person-summary"><UserRound size={19}/><div><small>VALIDATED GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type} · {worker?.site_code}{worker?.manual_override ? ' · Manual override' : ' · HR master'}</span></div></div>
           <HotoScanField id="hoto-handover-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, 'handover')} onScan={(value) => resolveDevice(value, 'handover')} busy={busy}/>
@@ -518,19 +484,21 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         </div>
       </section>}
 
-      {screen === 'condition' && <section className="hw-flow">
+      {screen === 'confirm' && <section className="hw-flow">
         {processSwitch}
         <StepProgress steps={shiftSteps} active={activeStep}/>
-        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : 'device')}<span className="hw-chip">SHIFT {shift} · {stepTitle}</span></div>
-        <div className="hw-eyebrow">FINAL STEP · DEVICE CONDITION</div>
-        <h1>{flow === 'handover' ? 'Confirm handover condition' : 'Confirm takeover condition'}</h1>
-        <p className="hw-subtitle">Record the physical and functional condition before completing the transaction.</p>
+        <div className="hw-step-toolbar">{backButton(flow === 'handover' ? 'handover-device' : 'takeover-holder')}<span className="hw-chip">SHIFT {shift || '—'} · {stepTitle}</span></div>
+        <div className="hw-eyebrow">FINAL STEP · TRANSACTION CONFIRMATION</div>
+        <h1>{flow === 'handover' ? 'Confirm HHD handover' : 'Confirm HHD takeover'}</h1>
+        <p className="hw-subtitle">Review the HHD and holder details before recording this transaction.</p>
         <div className="hw-card">
           {flow === 'handover' && <div className="hw-person-summary"><UserRound size={19}/><div><small>RECEIVING GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type}{worker?.manual_override ? ' · Manual override' : ' · HR master validated'}</span></div></div>}
           {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: Operations Inventory</span></div>}
           {deviceSummary}
-          <ConditionPicker physical={physical} functional={functional} onPhysical={setPhysical} onFunctional={setFunctional} notes={notes} onNotes={setNotes}/>
-          {flow === 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>This HHD will be received into Operations quarantine, not available stock.</span></div>}
+          <div className="hw-alert hw-alert-info"><ShieldAlert size={17}/><span>Physical and functional condition are not assessed during HOTO. The device’s existing recorded condition will be retained.</span></div>
+          <label className="hw-notes">Remarks <span>Optional</span>
+            <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} placeholder="Add a transaction note if required"/>
+          </label>
           <div className="hw-confirm-meta"><span>{flow === 'takeover' ? `Previous deployment shift: ${device?.deployment_shift_code || 'retained from history'}` : `Deployment shift: ${shift}`}</span><span>Date and time: captured by server at confirmation</span></div>
           {actionButton(`Confirm ${flow}`, submitTransaction)}
         </div>
@@ -548,10 +516,9 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           <SummaryRow label="HHD Serial" value={success?.serial || device?.serial}/>
           <SummaryRow label="IMEI" value={device?.imei}/>
           <SummaryRow label="GC / TL" value={flow === 'takeover' ? currentHolder?.employee_name || currentHolder?.employee_id : worker?.employee_name}/>
-          <SummaryRow label="Condition" value={`${pretty(physical)} · ${pretty(functional)}`}/>
+          <SummaryRow label="Condition handling" value="Existing recorded condition retained"/>
           <SummaryRow label="Date & time" value={success?.timestamp}/>
           <SummaryRow label="Validation" value={worker?.manual_override ? 'Manual override recorded' : 'HR master validated'}/>
-          {flow === 'takeover' && <SummaryRow label="Operations stock result" value={physical === 'good' && functional === 'working' ? 'Available' : 'Quarantined'}/>}
         </div>
         <button type="button" className="hw-primary hw-primary-wide" onClick={resetTransaction}>Start another HOTO <ArrowRight size={17}/></button>
       </section>}

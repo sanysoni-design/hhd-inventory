@@ -32,7 +32,11 @@ async function parseResponse(response) {
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
   if (!response.ok) {
-    const message = data.msg || data.message || data.error_description || data.error || `Request failed (${response.status})`;
+    const details = data?.error?.message || data?.error?.hint || data?.message || data?.msg ||
+      data?.error_description || (typeof data?.error === 'string' ? data.error : null) ||
+      data?.details || (typeof data === 'string' ? data : null);
+    const message = [details, data?.hint && data.hint !== details ? data.hint : null]
+      .filter(Boolean).join(' — ') || `Request failed (${response.status} ${response.statusText || ''})`;
     throw new Error(message);
   }
   return data;
@@ -389,8 +393,6 @@ export const operationsApi = {
     p_shift_date: row.shift_date,
     p_transaction_type: row.transaction_type,
     p_notes: row.notes || null,
-    p_physical_condition: row.physical_condition,
-    p_functional_condition: row.functional_condition,
     p_manual_override: Boolean(row.manual_override),
     p_manual_worker_name: row.manual_worker_name || null,
     p_manual_worker_type: row.manual_worker_type || null,
@@ -402,8 +404,6 @@ export const operationsApi = {
     p_site_code: row.site_code,
     p_shift_code: row.shift_code,
     p_shift_date: row.shift_date,
-    p_physical_condition: row.physical_condition,
-    p_functional_condition: row.functional_condition,
     p_notes: row.notes || null,
   }),
   listHotoTransactions: (siteCode, limit = 100) => rpc('hhd_list_hoto_transactions', { p_site_code: siteCode, p_limit: limit }),
