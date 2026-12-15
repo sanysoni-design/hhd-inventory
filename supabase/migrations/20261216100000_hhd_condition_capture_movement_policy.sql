@@ -51,7 +51,7 @@ begin
         'hhd_custodian_verify_device','hhd_record_hoto_transfer',
         'hhd_return_hoto_to_primary','hhd_sto_create_transfer','hhd_sto_create_request',
         'hhd_sto_dispatch','hhd_sto_receive_device','hhd_sto_receive_devices','hhd_sto_approve',
-        'hhd_custodian_mark_ready_to_deploy'
+        'hhd_custodian_mark_ready_to_deploy','hhd_custody_inventory_summary','hhd_list_shift_custody_inventory'
       )
   loop
     select pg_get_functiondef(v_sig) into v_def;
@@ -67,9 +67,13 @@ begin
     v_def := replace(v_def, 'v_pos.stock_state<>''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
     v_def := replace(v_def, 'v_pos.stock_state <> ''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
     v_def := regexp_replace(v_def,
+      'if\s+v_pos\.physical_condition\s*=\s*''unknown''\s+or\s+v_pos\.functional_condition\s*=\s*''unknown''\s+then\s+update\s+public\.device_stock_positions\s+set\s+physical_condition\s*=\s*''good'',\s*functional_condition\s*=\s*''working''[^;]*;[^;]*;\s*end if;',
+      '', 'gi');
+    v_def := regexp_replace(v_def,
       'v_stock_state\s*:=\s*case\s+when\s+p_physical_condition\s*=\s*''good''\s+and\s+p_functional_condition\s*=\s*''working''\s+then\s*''available''\s+else\s*''quarantined''\s+end;',
       'v_stock_state := ''available'';', 'gi');
     v_def := replace(v_def, 'or v_pos.physical_condition<>''good'' or v_pos.functional_condition<>''working''', '');
+    v_def := replace(v_def, 'and p.physical_condition=''good'' and p.functional_condition=''working''', '');
     v_def := replace(v_def, 'or v_pos.physical_condition <> ''good'' or v_pos.functional_condition <> ''working''', '');
     v_def := replace(v_def, 'v_pos.stock_state<>''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
     v_def := replace(v_def, 'v_pos.stock_state <> ''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
