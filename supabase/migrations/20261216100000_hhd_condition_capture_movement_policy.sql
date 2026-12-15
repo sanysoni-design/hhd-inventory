@@ -8,6 +8,9 @@ begin;
 do $migration$
 declare
   v_def text;
+  v_prefix text;
+  v_body text;
+  v_start integer;
   v_old text;
 begin
   -- Inventory add: capture both condition dimensions; only explicit Non Working is quarantined.
@@ -194,5 +197,29 @@ begin
   execute v_def;
 end
 $migration$;
+
+  -- The current frontend uses hhd_hoto_record_transfer for initial GC/TL handover.
+  -- Keep its legacy condition parameters for RPC compatibility, but ignore them and
+  -- persist the device's already-recorded condition values throughout HOTO.
+  select pg_get_functiondef(
+    'public.hhd_hoto_record_transfer(text,text,text,text,date,text,text,text,text,boolean,text,text,text,text)'::regprocedure
+  ) into v_def;
+  v_old := 'p_physical_condition';
+  if position(v_old in v_def)=0 then raise exception 'HOTO record-transfer physical condition parameter not found'; end if;
+  v_old := 'p_functional_condition';
+  if position(v_old in v_def)=0 then raise exception 'HOTO record-transfer functional condition parameter not found'; end if;
+  v_start := strpos(v_def, 'AS $function
+);
+  if v_start=0 then raise exception 'HOTO record-transfer function body not found'; end if;
+  v_prefix := left(v_def, v_start + length('AS $function
+) - 1);
+  v_body := substr(v_def, v_start + length('AS $function
+));
+  if position('p_physical_condition' in v_body)=0 or position('p_functional_condition' in v_body)=0 then
+    raise exception 'HOTO record-transfer condition writes no longer match expected live definition';
+  end if;
+  v_body := replace(v_body, 'p_physical_condition', 'v_pos.physical_condition');
+  v_body := replace(v_body, 'p_functional_condition', 'v_pos.functional_condition');
+  execute v_prefix || v_body;
 
 commit;
