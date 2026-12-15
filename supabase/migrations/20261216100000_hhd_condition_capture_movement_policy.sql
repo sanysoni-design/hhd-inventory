@@ -77,6 +77,9 @@ begin
     v_def := replace(v_def, 'or v_pos.physical_condition <> ''good'' or v_pos.functional_condition <> ''working''', '');
     v_def := replace(v_def, 'v_pos.stock_state<>''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
     v_def := replace(v_def, 'v_pos.stock_state <> ''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
+    v_def := regexp_replace(v_def,
+      'if\s+not\s*\(\s*\(\s*v_pos\.stock_state\s*=\s*''available''.*?raise exception[^;]*;\s*end if;',
+      '', 'gin');
     v_def := regexp_replace(v_def, 'if\s+p_from_department\s*=\s*''operations''\s+and\s+p_to_department\s*=\s*''it''\s+and\s+v_pos\.stock_state\s+not in\s*\([^)]*\)\s+then\s+raise exception[^;]*;\s*end if;', '', 'gi');
     v_def := regexp_replace(v_def, 'if\s+v_pos\.owner_department\s*=\s*''operations''\s+and\s+v_pos\.stock_state\s+not in\s*\([^)]*\)\s+then\s+raise exception[^;]*;\s*end if;', '', 'gi');
     v_def := regexp_replace(v_def,
