@@ -135,6 +135,10 @@ export default function OperationsLiveWorkspace() {
   const [auditRows, setAuditRows] = useState([]);
   const [movementRows, setMovementRows] = useState([]);
   const [holderRows, setHolderRows] = useState([]);
+  const [holderRegisterSite, setHolderRegisterSite] = useState('');
+  const [holderDateFrom, setHolderDateFrom] = useState('');
+  const [holderDateTo, setHolderDateTo] = useState('');
+  const [holderTypeFilter, setHolderTypeFilter] = useState('all');
   const [stoRows, setStoRows] = useState([]);
   const [stoScans, setStoScans] = useState([]);
   const [stoForm, setStoForm] = useState({ to_site_code: '', to_department: 'it', scan_value: '', notes: '' });
@@ -547,6 +551,36 @@ export default function OperationsLiveWorkspace() {
   useEffect(() => { if (!nav.some((n) => n.id === page)) setPage('overview'); }, [nav, page]);
 
   const maxWeeklyChanges = Math.max(1, ...((conditionDashboard?.weekly || []).map((w) => Number(w.total_changes) || 0)));
+  const holderRegisterRows = holderRows.filter((d) => {
+    const query = `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase();
+    if (!query.includes(search.toLowerCase())) return false;
+    const holder = d.current_gc_tl_name ? 'gc_tl' : String(d.current_holder_type || '').toLowerCase().includes('asset') || ['site_it', 'it'].includes(String(d.owner_department || '').toLowerCase()) ? 'asset_manager' : String(d.owner_department || '').toLowerCase() === 'operations' ? 'operations' : 'other';
+    if (holderTypeFilter !== 'all' && holder !== holderTypeFilter) return false;
+    const hotoDate = d.last_hoto_at ? new Date(d.last_hoto_at) : null;
+    if (holderDateFrom && (!hotoDate || hotoDate < new Date(`${holderDateFrom}T00:00:00`))) return false;
+    if (holderDateTo && (!hotoDate || hotoDate > new Date(`${holderDateTo}T23:59:59.999`))) return false;
+    return true;
+  });
+  const exportHolderRegister = () => {
+    const columns = [
+      ['Asset Serial', 'device_serial'], ['IMEI', 'imei_number'], ['Site', 'site_code'],
+      ['Stock State', 'stock_state'], ['Owner Department', 'owner_department'],
+      ['Current Holder', null], ['GC / TL Name', 'current_gc_tl_name'],
+      ['GC / TL Employee ID', 'current_gc_tl_employee_id'], ['Last HOTO', 'last_hoto_at'],
+      ['Physical Condition', 'physical_condition'], ['Functional Condition', 'functional_condition'],
+    ];
+    const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [columns.map(([label]) => csvCell(label)).join(',')];
+    filteredHolderRows.forEach((d) => rows.push(columns.map(([, key], index) => csvCell(
+      index === 5 ? (d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)) : d[key]
+    )).join(',')));
+    const blob = new Blob([`\\uFEFF${rows.join('\\r\\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `HHD_Holder_Register_${(holderRegisterSite || site || 'site').replace(/[^a-z0-9_-]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+  };
   const summary = workspace?.summary || {};
   const primaryRoleName = roleName(primaryRole || roleAssignments[0]?.role_code);
 
@@ -616,9 +650,16 @@ export default function OperationsLiveWorkspace() {
           <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
-        <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL names are visible to users with site inventory-view permission, without exposing HOTO history." action={<Pill tone="info">{holderRows.length} devices</Pill>}>
-          <div className="ol-toolbar"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search IMEI, serial, GC name or employee ID"/></div>
-          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{holderRows.filter((d) => `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase().includes(search.toLowerCase())).map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!holderRows.length && <tr><td colSpan="9"><Empty title="No device positions found" detail="Reconcile opening stock or receive devices through the approved STO workflow."/></td></tr>}</tbody></table></div>
+        <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL names are visible to users with site inventory-view permission, without exposing HOTO history." action={<div className="ol-actions-inline"><Pill tone="info">{filteredHolderRows.length} devices</Pill><Button tone="secondary" onClick={exportHolderRegister} disabled={!filteredHolderRows.length}><Download size={15}/> Export CSV</Button></div>}>
+          <div className="ol-holder-filters">
+            <label className="ol-holder-search"><span>Search</span><div className="ol-toolbar"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search IMEI, serial, GC name or employee ID"/></div></label>
+            <Field label="Site"><select value={holderRegisterSite || site} onChange={async (e) => { const nextSite = e.target.value; setHolderRegisterSite(nextSite); try { setBusy(true); const rows = await operationsApi.getOverviewCurrentHolders(nextSite); setHolderRows(Array.isArray(rows) ? rows : []); } catch (err) { flash(err.message || 'Unable to load holder register for this site.', 'error'); } finally { setBusy(false); } }}><option value="">Select site</option>{(isAdmin ? siteOptions : roleAssignments.filter((r) => r.site_code !== '*').map((r) => r.site_code).filter((v, i, a) => a.indexOf(v) === i)).map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
+            <Field label="Current holder"><select value={holderTypeFilter} onChange={(e) => setHolderTypeFilter(e.target.value)}><option value="all">All holders</option><option value="gc_tl">With GC / TL</option><option value="operations">Operations</option><option value="asset_manager">Asset Manager / Site IT</option><option value="other">Other / in transit</option></select></Field>
+            <Field label="Last HOTO from"><input type="date" value={holderDateFrom} onChange={(e) => setHolderDateFrom(e.target.value)}/></Field>
+            <Field label="Last HOTO to"><input type="date" value={holderDateTo} onChange={(e) => setHolderDateTo(e.target.value)}/></Field>
+            <Button tone="secondary" onClick={() => { setHolderDateFrom(''); setHolderDateTo(''); setHolderTypeFilter('all'); setSearch(''); }}>Clear filters</Button>
+          </div>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{filteredHolderRows.map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!filteredHolderRows.length && <tr><td colSpan="9"><Empty title="No matching device positions" detail="Adjust the date, holder, site or search filters."/></td></tr>}</tbody></table></div>
         </Panel>
         <div className="ol-two-col">
           <Panel title="Shift custody control" subtitle="Deploy eligible Operations HHDs through Custodian shift sessions and verified HOTO.">
