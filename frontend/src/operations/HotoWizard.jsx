@@ -357,8 +357,8 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const submitTransaction = async (context = {}) => {
     const activeDevice = context.device || device;
     const activeWorker = context.worker || worker;
-    const activePhysical = activeDevice?.physical_condition;
-    const activeFunctional = activeDevice?.functional_condition;
+    const activePhysical = physical;
+    const activeFunctional = functional;
     if (!activeDevice?.serial) return fail('Device validation is required before confirmation.');
     if (flow === 'handover' && !activeWorker) return fail('GC / TL validation is required before handover.');
     if (flow === 'handover' && !shift) return fail('Select one of the shifts currently active on the server.');
@@ -482,7 +482,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         <div className="hw-step-toolbar">{backButton('handover-worker')}<span className="hw-chip">SHIFT {shift} · HANDOVER</span></div>
         <div className="hw-eyebrow">STEP 2 · IDENTIFY DEVICE</div>
         <h1>Scan HHD IMEI</h1>
-        <p className="hw-subtitle">Recipient verified. Scan the HHD to check its primary custodian, stock status and current holder.</p>
+        <p className="hw-subtitle">Recipient verified. Scan the HHD to identify its current registered holder and inventory position.</p>
         <div className="hw-card">
           <div className="hw-person-summary"><UserRound size={19}/><div><small>VALIDATED GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type} · {worker?.site_code}{worker?.manual_override ? ' · Manual override' : ' · HR master'}</span></div></div>
           <HotoScanField id="hoto-handover-imei" label="HHD IMEI / Barcode" value={deviceScan} onChange={setDeviceScan} placeholder="Scan or enter HHD IMEI" onSubmit={() => resolveDevice(deviceScan, 'handover')} onScan={(value) => resolveDevice(value, 'handover')} busy={busy}/>
@@ -530,7 +530,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: Operations Inventory</span></div>}
           {deviceSummary}
           <ConditionPicker physical={physical} functional={functional} onPhysical={setPhysical} onFunctional={setFunctional} notes={notes} onNotes={setNotes}/>
-          {flow === 'takeover' && (physical !== 'good' || functional !== 'working') && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>This HHD will be received into Operations quarantine, not available stock.</span></div>}
           <div className="hw-confirm-meta"><span>{flow === 'takeover' ? `Previous deployment shift: ${device?.deployment_shift_code || 'retained from history'}` : `Deployment shift: ${shift}`}</span><span>Date and time: captured by server at confirmation</span></div>
           {actionButton(`Confirm ${flow}`, submitTransaction)}
         </div>
@@ -551,7 +550,6 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           <SummaryRow label="Condition" value={`${pretty(physical)} · ${pretty(functional)}`}/>
           <SummaryRow label="Date & time" value={success?.timestamp}/>
           <SummaryRow label="Validation" value={worker?.manual_override ? 'Manual override recorded' : 'HR master validated'}/>
-          {flow === 'takeover' && <SummaryRow label="Operations stock result" value={physical === 'good' && functional === 'working' ? 'Available' : 'Quarantined'}/>}
         </div>
         <button type="button" className="hw-primary hw-primary-wide" onClick={resetTransaction}>Start another HOTO <ArrowRight size={17}/></button>
       </section>}
