@@ -168,7 +168,7 @@ begin
 
   drop trigger if exists hhd_enforce_functional_quarantine_policy on public.device_stock_positions;
   create trigger hhd_enforce_functional_quarantine_policy
-    before insert or update of stock_state,functional_condition
+    before insert or update of stock_state,functional_condition,owner_department
     on public.device_stock_positions
     for each row execute function public.hhd_enforce_functional_quarantine_policy();
 
