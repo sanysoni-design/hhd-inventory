@@ -318,7 +318,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           fail(`This HHD is currently held by ${result.current_holder?.employee_name || result.current_holder?.employee_id || 'another GC / TL'}. Asset Manager cannot perform a mid-shift swap. Ask the Custodian to complete the swap from the Custodian workspace.`);
           return;
         }
-        await submitTransaction({ device: result.device || result });
+        setScreen('condition');
       } else if (action === 'takeover') {
         setScreen('takeover-holder');
       }
@@ -346,7 +346,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     clearMessages();
     try {
       setTargetScan(scannedId);
-      await submitTransaction({ device, holderVerified: true });
+      setScreen('condition');
     } catch (error) {
       fail(error.message || 'Unable to verify the recorded HHD holder.');
     } finally {
