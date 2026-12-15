@@ -129,6 +129,10 @@ begin
   if position(v_old in v_def)=0 then raise exception 'Bulk STO receipt line condition snapshot no longer matches live definition'; end if;
   v_def := replace(v_def,'     received_notes=nullif(trim(p_notes),''''),receipt_physical_condition=v_condition where id=v_line.id;','     received_notes=nullif(trim(p_notes),''''),receipt_physical_condition=v_pos.physical_condition where id=v_line.id;');
   v_def := replace(v_def,'''receipt_condition'',v_condition','''receipt_condition'',v_pos.physical_condition');
+  v_def := replace(v_def,'''condition_mismatch'',v_line.dispatch_physical_condition is distinct from v_condition','''condition_mismatch'',v_line.dispatch_physical_condition is distinct from v_pos.physical_condition');
+  v_old := '     "Status"=''Working'' where "Serial"=v_serial;';
+  if position(v_old in v_def)=0 then raise exception 'Bulk receipt device status update no longer matches live definition'; end if;
+  v_def := replace(v_def,v_old,'     "Status"=case when v_pos.functional_condition=''not_working'' then ''Not Working'' else "Status" end where "Serial"=v_serial;');
   v_def := replace(v_def,'v_condition,v_pos.functional_condition,p_notes,v_actor','v_pos.physical_condition,v_pos.functional_condition,p_notes,v_actor');
   execute v_def;
 
