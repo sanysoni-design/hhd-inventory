@@ -395,6 +395,7 @@ export const operationsApi = {
     p_manual_worker_name: row.manual_worker_name || null,
     p_manual_worker_type: row.manual_worker_type || null,
     p_override_reason: row.override_reason || null,
+    p_valinor_id: row.valinor_id || null,
   }),
   takeoverHotoToOperations: (row) => rpc('hhd_hoto_takeover_to_operations', {
     p_device_serial: row.device_serial,
