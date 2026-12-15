@@ -62,6 +62,8 @@ begin
     v_def := regexp_replace(v_def,
       'if\s+p_physical_condition\s+not in\s*\([^)]*\)\s+or\s+p_functional_condition\s+not in\s*\([^)]*\)\s+then\s+raise exception[^;]*;[[:space:]]*end if;',
       '', 'gi');
+    v_def := replace(v_def, 'v_pos.stock_state<>''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
+    v_def := replace(v_def, 'v_pos.stock_state <> ''available''', 'v_pos.stock_state not in (''available'',''quarantined'',''maintenance'')');
     v_def := regexp_replace(v_def,
       'v_stock_state\s*:=\s*case\s+when\s+p_physical_condition\s*=\s*''good''\s+and\s+p_functional_condition\s*=\s*''working''\s+then\s*''available''\s+else\s*''quarantined''\s+end;',
       'v_stock_state := ''available'';', 'gi');
