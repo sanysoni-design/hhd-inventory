@@ -234,6 +234,9 @@ export const operationsApi = {
   listDeviceMovements: (siteCode, search = '', limit = 200) => rpc('hhd_list_device_movement_ledger', {
     p_site_code: siteCode, p_search: search || null, p_limit: limit,
   }),
+  exportInventoryLedger: (siteCode) => rpc('hhd_export_inventory_ledger', {
+    p_site_code: siteCode,
+  }),
   createStoRequest: (fromSite, toSite, toDepartment, scans, notes) => rpc('hhd_sto_create_request', {
     p_from_site_code: fromSite, p_to_site_code: toSite, p_to_department: toDepartment,
     p_scans: scans, p_notes: notes || null,
