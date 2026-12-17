@@ -214,6 +214,7 @@ export const operationsApi = {
   getDailyReportRecipients: (siteCode) => rpc('hhd_daily_report_get_recipients', { p_site_code: siteCode }),
   getDailyReportHotoTransactions: (siteCode, businessDate) => rpc('hhd_daily_report_hoto_transactions', { p_site_code: siteCode, p_business_date: businessDate }),
   getDailyReportConditionChanges: (siteCode, businessDate) => rpc('hhd_daily_report_condition_changes', { p_site_code: siteCode, p_business_date: businessDate }),
+  getDailyReportInventoryMaster: (siteCode) => rpc('hhd_daily_report_inventory_master', { p_site_code: siteCode }),
   saveDailyReportRecipients: (siteCode, toEmails, ccEmails, bccEmails, enabled = false, sendTime = '10:00') => rpc('hhd_daily_report_save_recipients', {
     p_site_code: siteCode, p_to_emails: toEmails, p_cc_emails: ccEmails, p_bcc_emails: bccEmails,
     p_is_enabled: enabled, p_send_time: sendTime,
