@@ -297,8 +297,7 @@ export default function OperationsLiveWorkspace() {
     const now = new Date();
     const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     const toDate = localDate(now);
-    const days = Math.max(7, Number(conditionRange) || 56);
-    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
+    const days = Math.max(7, Number(conditionRange) || 56);    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
     try {
       const result = await operationsApi.getDeviceConditionDashboard(site, fromDate, toDate, conditionSearch, 500);
       setConditionDashboard(result || null);
@@ -597,8 +596,7 @@ export default function OperationsLiveWorkspace() {
     } catch (e2) { flash(e2.message || 'STO receipt failed.', 'error'); }
   };
 
-  const nav = useMemo(() => {
-    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
+  const nav = useMemo(() => {    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
     if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
@@ -897,8 +895,7 @@ export default function OperationsLiveWorkspace() {
         {can('admin_roles', 'create') && <Panel title="Create role" subtitle="Custom roles combine the available permissions and data scopes.">
           <form className="ol-form-grid" onSubmit={createRole}>
             <Field label="Role name"><input value={roleForm.role_name} onChange={(e) => setRoleForm({ ...roleForm, role_name: e.target.value, role_code: e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') })} required/></Field>
-            <Field label="Role code"><input value={roleForm.role_code} onChange={(e) => setRoleForm({ ...roleForm, role_code: e.target.value })} required/></Field>
-            <Field label="Scope type"><select value={roleForm.scope_type} onChange={(e) => setRoleForm({ ...roleForm, scope_type: e.target.value })}><option value="assigned_sites">Assigned sites</option><option value="own_records">Own records</option></select></Field>
+            <Field label="Role code"><input value={roleForm.role_code} onChange={(e) => setRoleForm({ ...roleForm, role_code: e.target.value })} required/></Field>            <Field label="Scope type"><select value={roleForm.scope_type} onChange={(e) => setRoleForm({ ...roleForm, scope_type: e.target.value })}><option value="assigned_sites">Assigned sites</option><option value="own_records">Own records</option></select></Field>
             <Field label="Description"><input value={roleForm.description} onChange={(e) => setRoleForm({ ...roleForm, description: e.target.value })}/></Field>
             <div className="ol-form-actions"><Button type="submit">Create role</Button></div>
           </form>
@@ -1052,10 +1049,11 @@ export default function OperationsLiveWorkspace() {
             <Button tone="secondary" onClick={() => { setHotoReportDateFrom(''); setHotoReportDateTo(''); setHotoReportShift('all'); setHotoReportSearch(''); }}>Clear filters</Button>
           </div>
           <div className="ol-metric-grid">
-            <Metric title="HOTO transactions" value={fmt(filteredHotoReportRows.length)} note="Within selected filters" icon={Activity} tone="blue"/>
-            <Metric title="HHDs handed over" value={fmt(filteredHotoReportRows.filter((r) => !String(r.transaction_type || '').toLowerCase().includes('takeover') && !String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="Recorded deployments to GC/TL" icon={Smartphone} tone="violet"/>
-            <Metric title="HHDs taken back" value={fmt(filteredHotoReportRows.filter((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') || String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="Recorded GC/TL takeovers" icon={ArrowLeftRight} tone="amber"/>
-            <Metric title="GC / TL holders" value={fmt(new Set(filteredHotoReportRows.map((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') ? r.from_holder_employee_id || r.from_holder_name : r.to_holder_employee_id || r.to_holder_name).filter(Boolean)).size)} note="Unique identities in report" icon={Users} tone="blue"/>
+            <Metric title="Unique HHDs" value={fmt(new Set(filteredHotoReportRows.map((r) => String(r.device_serial || '').trim().toUpperCase()).filter(Boolean)).size)} note="Distinct HHD serials; no double counting" icon={Smartphone} tone="violet"/>
+            <Metric title="HOTO transactions" value={fmt(filteredHotoReportRows.length)} note="Total recorded handover and takeover events" icon={Activity} tone="blue"/>
+            <Metric title="Handovers" value={fmt(filteredHotoReportRows.filter((r) => !String(r.transaction_type || '').toLowerCase().includes('takeover') && !String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="HOTO handover transactions to GC/TL" icon={ArrowLeftRight} tone="amber"/>
+            <Metric title="Takeovers" value={fmt(filteredHotoReportRows.filter((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') || String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="HOTO takeover transactions from GC/TL" icon={ArrowLeftRight} tone="amber"/>
+            <Metric title="GC / TL holders" value={fmt(new Set(filteredHotoReportRows.map((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') || String(r.transaction_type || '').toLowerCase().includes('return') ? r.from_holder_employee_id || r.from_holder_name : r.to_holder_employee_id || r.to_holder_name).filter(Boolean)).size)} note="Unique identities in report" icon={Users} tone="blue"/>
           </div>
           <Panel title="HHD-level deployment and takeover history" subtitle="Each row is one recorded HOTO event, with device serial, IMEI where available, GC/TL identity, shift and exact transaction timestamp.">
             <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>HOTO date/time</th><th>Event</th><th>HHD serial</th><th>IMEI</th><th>Physical condition</th><th>Physical damage detail</th><th>Functional condition</th><th>Functional failure detail</th><th>GC / TL name</th><th>Employee ID</th><th>From → To</th><th>Validation / override</th></tr></thead><tbody>{filteredHotoReportRows.map((r) => {
