@@ -12,6 +12,8 @@ const localDate = () => {
 };
 const text = (value) => String(value ?? '').trim();
 const pretty = (value) => value === 'damaged' ? 'Bad' : String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const PHYSICAL_DETAILS = ['Screen/display damaged','Body/casing damaged','Button/key damaged','Charging port damaged','Battery physically damaged','Connector/cover damaged','Other physical damage'];
+const FUNCTIONAL_DETAILS = ['Not powering on','Display not working','Scanner not working','Charging not working','Battery issue','Button/key not working','Connectivity issue','Intermittent functioning','Other functional issue'];
 
 function HotoScanField({ id, label, value, onChange, placeholder, onSubmit, onScan, busy, autoOpen = true }) {
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -128,6 +130,10 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
   const [deviceScan, setDeviceScan] = useState('');
   const [targetScan, setTargetScan] = useState('');
   const [notes, setNotes] = useState('');
+  const [physicalCondition, setPhysicalCondition] = useState('good');
+  const [functionalCondition, setFunctionalCondition] = useState('working');
+  const [physicalConditionDetail, setPhysicalConditionDetail] = useState('');
+  const [functionalConditionDetail, setFunctionalConditionDetail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -175,6 +181,8 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setDeviceScan('');
     setTargetScan('');
     setNotes('');
+    setPhysicalCondition('good'); setFunctionalCondition('working');
+    setPhysicalConditionDetail(''); setFunctionalConditionDetail('');
     setError('');
     setNotice('');
     setDialog(null);
@@ -198,6 +206,8 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setDeviceScan('');
     setTargetScan('');
     setNotes('');
+    setPhysicalCondition('good'); setFunctionalCondition('working');
+    setPhysicalConditionDetail(''); setFunctionalConditionDetail('');
     setScreen(nextFlow === 'handover' ? 'handover-worker' : 'device');
   };
 
@@ -281,7 +291,12 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         fail(result?.reason || 'HHD validation failed. Check the barcode and site.');
         return;
       }
-      setDevice(result.device || result);
+      const resolvedDevice = result.device || result;
+      setDevice(resolvedDevice);
+      setPhysicalCondition(resolvedDevice.physical_condition || 'good');
+      setFunctionalCondition(resolvedDevice.functional_condition || 'working');
+      setPhysicalConditionDetail(resolvedDevice.physical_condition_detail || '');
+      setFunctionalConditionDetail(resolvedDevice.functional_condition_detail || '');
       setCurrentHolder(result.current_holder || null);
       if (action === 'handover') {
         if (result.requires_swap) {
@@ -330,16 +345,22 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     if (!activeDevice?.serial) return fail('Device validation is required before confirmation.');
     if (flow === 'handover' && !activeWorker) return fail('GC / TL validation is required before handover.');
     if (flow === 'handover' && !shift) return fail('Select one of the shifts currently active on the server.');
+    if (physicalCondition === 'damaged' && !physicalConditionDetail) return fail('Select the detailed damage condition.');
+    if (functionalCondition === 'not_working' && !functionalConditionDetail) return fail('Select the detailed functional condition.');
+    if (physicalCondition === 'good' && physicalConditionDetail) return fail('Clear the detailed damage condition when Physical Condition is Good.');
+    if (functionalCondition === 'working' && functionalConditionDetail) return fail('Clear the detailed functional condition when Functional Condition is Working.');
     setBusy(true);
     clearMessages();
     try {
       if (flow === 'takeover') {
-        await operationsApi.takeoverHotoToOperations({
+        await operationsApi.takeoverHotoToOperationsWithCondition({
           device_serial: activeDevice.serial, site_code: site, shift_code: null, shift_date: null,
-          notes: notes || null,
+          notes: notes || null, physical_condition: physicalCondition, functional_condition: functionalCondition,
+          physical_condition_detail: physicalCondition === 'damaged' ? physicalConditionDetail : null,
+          functional_condition_detail: functionalCondition === 'not_working' ? functionalConditionDetail : null,
         });
       } else {
-        await operationsApi.recordHotoTransferV2({
+        await operationsApi.recordHotoTransferWithCondition({
           device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
           shift_code: shift, shift_date: null, transaction_type: 'handover', notes: notes || null,
           valinor_id: activeWorker.manual_override ? (activeWorker.valinor_id || null) : (activeWorker.valinor_id || null),
@@ -347,6 +368,9 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           manual_worker_name: activeWorker.manual_override ? activeWorker.employee_name : null,
           manual_worker_type: activeWorker.manual_override ? activeWorker.worker_type : null,
           override_reason: activeWorker.manual_override ? activeWorker.override_reason : null,
+          physical_condition: physicalCondition, functional_condition: functionalCondition,
+          physical_condition_detail: physicalCondition === 'damaged' ? physicalConditionDetail : null,
+          functional_condition_detail: functionalCondition === 'not_working' ? functionalConditionDetail : null,
         });
       }
       if (onComplete) { try { await onComplete(); } catch { /* Transaction is committed; refresh failure is non-fatal. */ } }
@@ -354,6 +378,8 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       setNotice(`${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
       setWorker(null); setToWorker(null); setDevice(null); setCurrentHolder(null);
       setWorkerScan(''); setDeviceScan(''); setTargetScan('');
+      setPhysicalCondition('good'); setFunctionalCondition('working');
+      setPhysicalConditionDetail(''); setFunctionalConditionDetail(''); setNotes('');
       setScreen(completedFlow === 'handover' ? 'handover-worker' : 'device');
     } catch (error) { fail(error.message || 'HOTO transaction failed.'); }
     finally { setBusy(false); }
