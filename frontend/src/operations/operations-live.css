@@ -114,3 +114,14 @@
 .ol-holder-filters .ol-actions-inline { align-self: end; }
 @media (max-width: 1100px) { .ol-holder-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .ol-holder-filters { grid-template-columns: 1fr; } }
+
+/* Shift-wise HOTO report summary and independent table pagination */
+.ol-hoto-kpi-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ol-hoto-transaction-summary{display:flex;align-items:center;gap:12px 22px;flex-wrap:wrap;padding:12px 15px;margin:0 0 16px;border:1px solid var(--ol-line,#e5ebf2);border-radius:10px;background:#f8fafc;color:#53647a;font-size:11px}
+.ol-hoto-transaction-summary>strong{color:#263b53;font-size:12px;margin-right:3px}
+.ol-hoto-transaction-summary span{white-space:nowrap}
+.ol-hoto-transaction-summary b{color:#1f344c;margin-left:5px;font-size:12px;font-variant-numeric:tabular-nums}
+.ol-hoto-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px;margin-top:10px;border-top:1px solid #edf1f5;color:#7a8798;font-size:10px}
+.ol-hoto-pagination>div{display:flex;gap:7px}
+.ol-hoto-pagination .ol-button{padding:7px 11px;font-size:10px}
+@media(max-width:700px){.ol-hoto-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ol-hoto-pagination{align-items:flex-start;flex-direction:column}.ol-hoto-transaction-summary{gap:9px 14px}}
