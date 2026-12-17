@@ -79,6 +79,10 @@
 .hw-condition fieldset label{display:flex;align-items:center;gap:9px;padding:10px;margin-top:7px;border:1px solid #e3ebe7;border-radius:9px;font-size:11px;color:#465b50;cursor:pointer}
 .hw-condition fieldset label.selected{border-color:#008a71;background:#f0f9f4;color:#126849;font-weight:800}
 .hw-condition input{accent-color:#008a71}
+.hw-condition fieldset select{width:100%;min-height:42px;margin-top:8px;padding:9px 10px;border:1px solid #dce7e1;border-radius:9px;background:#fff;color:#30483d;font:inherit;font-size:11px}
+.hw-condition fieldset select:focus{outline:2px solid #008a7130;border-color:#008a71}
+.hw-condition .hw-alert{margin-top:12px}
+
 .hw-notes{display:block;margin-top:13px;font-size:11px;font-weight:850;color:#40594b}
 .hw-notes span{font-weight:500;color:#8a9890;margin-left:5px}
 .hw-notes textarea,.hw-override-fields textarea{display:block;width:100%;margin-top:7px;border:1px solid #dfe8e3;border-radius:10px;padding:11px 12px;font:inherit;font-size:12px;color:#233d30;resize:vertical}
