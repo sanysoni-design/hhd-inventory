@@ -140,6 +140,8 @@ export default function OperationsLiveWorkspace() {
   const [hotoReportDateTo, setHotoReportDateTo] = useState('');
   const [hotoReportShift, setHotoReportShift] = useState('all');
   const [hotoReportSearch, setHotoReportSearch] = useState('');
+  const [hotoHistoryPage, setHotoHistoryPage] = useState(1);
+  const [hotoSummaryPage, setHotoSummaryPage] = useState(1);
   const [holderRows, setHolderRows] = useState([]);
   const [holderRegisterSite, setHolderRegisterSite] = useState('');
   const [holderDateFrom, setHolderDateFrom] = useState('');
@@ -316,7 +318,7 @@ export default function OperationsLiveWorkspace() {
     if (!site || !can('hoto', 'view')) return;
     setHotoReportLoading(true);
     try {
-      const rows = await operationsApi.listHotoTransactions(site, 500);
+      const rows = await operationsApi.listHotoTransactions(site, 5000);
       setHotoReportRows(Array.isArray(rows) ? rows : []);
     } catch (e) {
       flash(e.message || 'Shift-wise deployment report could not be loaded.', 'error');
@@ -627,6 +629,24 @@ export default function OperationsLiveWorkspace() {
     const q = [row.device_serial, row.to_holder_name, row.from_holder_name, row.to_holder_employee_id, row.from_holder_employee_id, row.transaction_type, row.shift_code].join(' ').toLowerCase();
     return q.includes(hotoReportSearch.toLowerCase());
   });
+  const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
+  const handedOverHhdCount = filteredHotoReportRows.filter((row) => !isHotoTakeover(row)).length;
+  const takenOverHhdCount = filteredHotoReportRows.filter(isHotoTakeover).length;
+  const pendingHhdCount = handedOverHhdCount - takenOverHhdCount;
+  const totalOperationsHhds = can('inventory', 'view')
+    ? holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations' && String(row.stock_state || '').toLowerCase() === 'available').length
+    : null;
+  const uniqueGcTlHolders = new Set(filteredHotoReportRows.map((row) => {
+    const takeover = isHotoTakeover(row);
+    return String((takeover ? row.from_holder_employee_id : row.to_holder_employee_id) || (takeover ? row.from_holder_name : row.to_holder_name) || '').trim().toLowerCase();
+  }).filter(Boolean)).size;
+  const hotoSummaryRows = Object.values(hotoDeploymentSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift) || a.gcName.localeCompare(b.gcName));
+  const hotoPageSize = 10;
+  const hotoHistoryPageCount = Math.max(1, Math.ceil(filteredHotoReportRows.length / hotoPageSize));
+  const hotoSummaryPageCount = Math.max(1, Math.ceil(hotoSummaryRows.length / hotoPageSize));
+  const pagedHotoHistoryRows = filteredHotoReportRows.slice((hotoHistoryPage - 1) * hotoPageSize, hotoHistoryPage * hotoPageSize);
+  const pagedHotoSummaryRows = hotoSummaryRows.slice((hotoSummaryPage - 1) * hotoPageSize, hotoSummaryPage * hotoPageSize);
+  const pageRange = (pageNumber, total, pageCount) => total ? `Showing ${(pageNumber - 1) * hotoPageSize + 1}–${Math.min(pageNumber * hotoPageSize, total)} of ${total} records · Page ${pageNumber} of ${pageCount}` : 'Showing 0 records · Page 1 of 1';
   const hotoDeploymentSummary = filteredHotoReportRows.reduce((acc, row) => {
     const type = String(row.transaction_type || '').toLowerCase();
     const isTakeover = type.includes('takeover') || type.includes('return');
@@ -660,6 +680,8 @@ export default function OperationsLiveWorkspace() {
     link.download = 'HHD_Shift_Wise_Deployment_' + site.replace(/[^a-z0-9_-]/gi, '_') + '_' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   };
+  useEffect(() => { setHotoHistoryPage(1); setHotoSummaryPage(1); }, [hotoReportDateFrom, hotoReportDateTo, hotoReportShift, hotoReportSearch]);
+
   const filteredHolderRows = holderRows.filter((d) => {
     const query = `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase();
     if (!query.includes(search.toLowerCase())) return false;
@@ -1051,23 +1073,32 @@ export default function OperationsLiveWorkspace() {
             <label className="ol-holder-search"><span>Search GC/TL / HHD / Employee ID</span><div className="ol-toolbar"><Search size={16}/><input value={hotoReportSearch} onChange={(e) => setHotoReportSearch(e.target.value)} placeholder="Search name, ID, serial or event"/></div></label>
             <Button tone="secondary" onClick={() => { setHotoReportDateFrom(''); setHotoReportDateTo(''); setHotoReportShift('all'); setHotoReportSearch(''); }}>Clear filters</Button>
           </div>
-          <div className="ol-metric-grid">
-            <Metric title="HOTO transactions" value={fmt(filteredHotoReportRows.length)} note="Within selected filters" icon={Activity} tone="blue"/>
-            <Metric title="HHDs handed over" value={fmt(filteredHotoReportRows.filter((r) => !String(r.transaction_type || '').toLowerCase().includes('takeover') && !String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="Recorded deployments to GC/TL" icon={Smartphone} tone="violet"/>
-            <Metric title="HHDs taken back" value={fmt(filteredHotoReportRows.filter((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') || String(r.transaction_type || '').toLowerCase().includes('return')).length)} note="Recorded GC/TL takeovers" icon={ArrowLeftRight} tone="amber"/>
-            <Metric title="GC / TL holders" value={fmt(new Set(filteredHotoReportRows.map((r) => String(r.transaction_type || '').toLowerCase().includes('takeover') ? r.from_holder_employee_id || r.from_holder_name : r.to_holder_employee_id || r.to_holder_name).filter(Boolean)).size)} note="Unique identities in report" icon={Users} tone="blue"/>
+          <div className="ol-metric-grid ol-hoto-kpi-grid">
+            <Metric title="Total HHDs" value={totalOperationsHhds == null ? '—' : fmt(totalOperationsHhds)} note="Available with Operations" icon={Smartphone} tone="blue"/>
+            <Metric title="Handed Over HHDs" value={fmt(handedOverHhdCount)} note="Handover events in selected filters" icon={ArrowLeftRight} tone="violet"/>
+            <Metric title="Taken Over HHDs" value={fmt(takenOverHhdCount)} note="Takeover / return events in selected filters" icon={CheckCircle2} tone="amber"/>
+            <Metric title="Pending HHDs" value={fmt(pendingHhdCount)} note="Handovers minus takeovers" icon={Clock3} tone="blue"/>
           </div>
+          <div className="ol-hoto-transaction-summary">
+            <strong>Transaction Summary</strong>
+            <span>Total Transactions <b>{fmt(filteredHotoReportRows.length)}</b></span>
+            <span>Handover Transactions <b>{fmt(handedOverHhdCount)}</b></span>
+            <span>Takeover Transactions <b>{fmt(takenOverHhdCount)}</b></span>
+            <span>Unique GC/TL Holders <b>{fmt(uniqueGcTlHolders)}</b></span>
+          </div>
+          <Panel title="Shift-wise summary" subtitle="One row per shift date, shift code and GC/TL identity. Device count is unique HHD serials in that group.">
+            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>GC / TL name</th><th>Employee ID</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th></tr></thead><tbody>{pagedHotoSummaryRows.map((g) => <tr key={[g.date,g.shift,g.gcId].join('-')}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td>{g.gcName}</td><td className="ol-mono">{g.gcId}</td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td></tr>)}{!hotoSummaryRows.length && <tr><td colSpan="7"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No HOTO transactions found'} detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
+            <div className="ol-hoto-pagination"><span>{pageRange(hotoSummaryPage, hotoSummaryRows.length, hotoSummaryPageCount)}</span><div><Button tone="secondary" disabled={hotoSummaryPage <= 1} onClick={() => setHotoSummaryPage((p) => Math.max(1,p-1))}>Previous</Button><Button tone="secondary" disabled={hotoSummaryPage >= hotoSummaryPageCount} onClick={() => setHotoSummaryPage((p) => Math.min(hotoSummaryPageCount,p+1))}>Next</Button></div></div>
+          </Panel>
           <Panel title="HHD-level deployment and takeover history" subtitle="Each row is one recorded HOTO event, with device serial, IMEI where available, GC/TL identity, shift and exact transaction timestamp.">
-            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>HOTO date/time</th><th>Event</th><th>HHD serial</th><th>IMEI</th><th>Physical condition</th><th>Physical damage detail</th><th>Functional condition</th><th>Functional failure detail</th><th>GC / TL name</th><th>Employee ID</th><th>From → To</th><th>Validation / override</th></tr></thead><tbody>{filteredHotoReportRows.map((r) => {
-              const takeover = String(r.transaction_type || '').toLowerCase().includes('takeover') || String(r.transaction_type || '').toLowerCase().includes('return');
+            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>HOTO date/time</th><th>Event</th><th>HHD serial</th><th>IMEI</th><th>Physical condition</th><th>Physical damage detail</th><th>Functional condition</th><th>Functional failure detail</th><th>GC / TL name</th><th>Employee ID</th><th>From → To</th><th>Validation / override</th></tr></thead><tbody>{pagedHotoHistoryRows.map((r) => {
+              const takeover = isHotoTakeover(r);
               const gcName = takeover ? r.from_holder_name : r.to_holder_name;
               const gcId = takeover ? r.from_holder_employee_id : r.to_holder_employee_id;
               const device = holderBySerial.get(String(r.device_serial || '').toUpperCase());
               return <tr key={r.id}><td>{r.shift_date || r.shift_business_date || '—'}</td><td><Pill tone="info">Shift {r.shift_code || '—'}</Pill></td><td>{when(r.performed_at)}</td><td><Pill tone={takeover ? 'warning' : 'success'}>{human(r.transaction_type)}</Pill></td><td className="ol-mono">{r.device_serial}</td><td className="ol-mono">{device?.imei_number || '—'}</td><td><Pill tone={r.physical_condition === 'damaged' ? 'warning' : 'success'}>{r.physical_condition ? human(r.physical_condition) : 'Not recorded'}</Pill></td><td>{r.physical_condition_detail || 'Not recorded'}</td><td><Pill tone={r.functional_condition === 'not_working' ? 'danger' : 'success'}>{r.functional_condition ? human(r.functional_condition) : 'Not recorded'}</Pill></td><td>{r.functional_condition_detail || 'Not recorded'}</td><td>{gcName || 'Not recorded'}</td><td className="ol-mono">{gcId || '—'}</td><td>{r.from_holder_name || r.from_holder_employee_id || human(r.from_holder_type)} → {r.to_holder_name || r.to_holder_employee_id || human(r.to_holder_type)}</td><td>{r.worker_validation_source || '—'}{r.manual_override_reason ? <small>{r.manual_override_reason}</small> : ''}</td></tr>;
-            })}{!filteredHotoReportRows.length && <tr><td colSpan="14"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No matching HOTO transactions'} detail="Try another date range, shift or search term." /></td></tr>}</tbody></table></div>
-          </Panel>
-          <Panel title="Shift and GC/TL summary" subtitle="One row per shift date, shift code and GC/TL identity. Device count is unique HHD serials in that group.">
-            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>GC / TL name</th><th>Employee ID</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th></tr></thead><tbody>{Object.values(hotoDeploymentSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift) || a.gcName.localeCompare(b.gcName)).map((g) => <tr key={[g.date,g.shift,g.gcId].join('-')}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td>{g.gcName}</td><td className="ol-mono">{g.gcId}</td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td></tr>)}{!Object.keys(hotoDeploymentSummary).length && <tr><td colSpan="7"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No HOTO transactions found'} detail="Change the date or shift filters, or refresh after new HOTO activity." /></td></tr>}</tbody></table></div>
+            })}{!filteredHotoReportRows.length && <tr><td colSpan="14"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No matching HOTO transactions'} detail="Try another date range, shift or search term."/></td></tr>}</tbody></table></div>
+            <div className="ol-hoto-pagination"><span>{pageRange(hotoHistoryPage, filteredHotoReportRows.length, hotoHistoryPageCount)}</span><div><Button tone="secondary" disabled={hotoHistoryPage <= 1} onClick={() => setHotoHistoryPage((p) => Math.max(1,p-1))}>Previous</Button><Button tone="secondary" disabled={hotoHistoryPage >= hotoHistoryPageCount} onClick={() => setHotoHistoryPage((p) => Math.min(hotoHistoryPageCount,p+1))}>Next</Button></div></div>
           </Panel>
         </Panel>
       </div>}
