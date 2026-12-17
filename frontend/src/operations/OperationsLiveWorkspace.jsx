@@ -1012,7 +1012,7 @@ export default function OperationsLiveWorkspace() {
         onRefresh={() => loadSiteData(site)}
       />}
 
-      {page === 'leadership-report' && <LeadershipDailyReport site={site} api={operationsApi} canExport={can('inventory', 'view') && can('hoto', 'view')}/>}
+      {page === 'leadership-report' && <LeadershipDailyReport site="NCR TAURU DC" api={operationsApi} canExport={can('inventory', 'view') && can('hoto', 'view')}/>}
 
       {page === 'condition-dashboard' && <div>
         <Panel title="Weekly device condition changes" subtitle="Physical and functional condition changes captured from device stock-position updates.">
