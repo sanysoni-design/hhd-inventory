@@ -522,7 +522,7 @@ export default function OperationsLiveWorkspace() {
     try {
       if (conditionForm.physical_condition === 'damaged' && !conditionForm.physical_condition_detail) return flash('Select a detailed damage condition.', 'error');
       if (conditionForm.functional_condition === 'not_working' && !conditionForm.functional_condition_detail) return flash('Select a detailed functional condition.', 'error');
-      await operationsApi.updateOperationsCondition(conditionForm);
+      await operationsApi.updateOperationsCondition({ ...conditionForm, site_code: conditionForm.site_code || site });
       flash(`Condition updated for ${conditionForm.device_serial}. Stock state was recalculated without changing holder or site.`);
       setConditionForm((x) => ({ ...x, device_serial: '', physical_condition_detail: '', functional_condition_detail: '', reason: '' }));
       await loadSiteData(site);
