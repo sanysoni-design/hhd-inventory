@@ -352,15 +352,16 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     setBusy(true);
     clearMessages();
     try {
+      let transactionResult = null;
       if (flow === 'takeover') {
-        await operationsApi.takeoverHotoToOperationsWithCondition({
+        transactionResult = await operationsApi.takeoverHotoToOperationsWithCondition({
           device_serial: activeDevice.serial, site_code: site, shift_code: null, shift_date: null,
           notes: notes || null, physical_condition: physicalCondition, functional_condition: functionalCondition,
           physical_condition_detail: physicalCondition === 'damaged' ? physicalConditionDetail : null,
           functional_condition_detail: functionalCondition === 'not_working' ? functionalConditionDetail : null,
         });
       } else {
-        await operationsApi.recordHotoTransferWithCondition({
+        transactionResult = await operationsApi.recordHotoTransferWithCondition({
           device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
           shift_code: shift, shift_date: null, transaction_type: 'handover', notes: notes || null,
           valinor_id: activeWorker.manual_override ? (activeWorker.valinor_id || null) : (activeWorker.valinor_id || null),
@@ -375,7 +376,9 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
       }
       if (onComplete) { try { await onComplete(); } catch { /* Transaction is committed; refresh failure is non-fatal. */ } }
       const completedFlow = flow;
-      setNotice(`${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
+      setNotice(transactionResult?.stock_state === 'quarantined'
+        ? 'Takeover completed successfully. The HHD has been received into Operations and flagged as QUARANTINED; it is not available for redeployment.'
+        : `${completedFlow === 'handover' ? 'Handover' : 'Takeover'} recorded successfully. Ready for the next ${completedFlow}.`);
       setWorker(null); setToWorker(null); setDevice(null); setCurrentHolder(null);
       setWorkerScan(''); setDeviceScan(''); setTargetScan('');
       setPhysicalCondition('good'); setFunctionalCondition('working');
