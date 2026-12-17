@@ -177,6 +177,7 @@ export default function OperationsLiveWorkspace() {
   const [roleAssignmentForm, setRoleAssignmentForm] = useState({ user_id: '', role_code: 'assigned_employee', site_code: '', site_codes: [] });
   const [employeeForm, setEmployeeForm] = useState({ employee_id: '', employee_name: '', site_code: '', designation: 'Lead', process: '', email: '', employment_status: 'active' });
   const [reconcileForm, setReconcileForm] = useState({ device_serial: '', site_code: '', owner_department: 'operations', stock_state: 'available', physical_condition: 'good', functional_condition: 'working', reason: '' });
+  const [conditionForm, setConditionForm] = useState({ device_serial: '', site_code: '', physical_condition: 'good', functional_condition: 'working', physical_condition_detail: '', functional_condition_detail: '', reason: '' });
 
   const profile = context?.user || null;
   const roleAssignments = context?.role_assignments || [];
@@ -514,6 +515,18 @@ export default function OperationsLiveWorkspace() {
       setReconcileForm((x) => ({ ...x, device_serial: '', reason: '' }));
       await loadSiteData(site);
     } catch (e2) { flash(e2.message || 'Reconciliation failed.', 'error'); }
+  };
+
+  const updateOperationsCondition = async (e) => {
+    e.preventDefault();
+    try {
+      if (conditionForm.physical_condition === 'damaged' && !conditionForm.physical_condition_detail) return flash('Select a detailed damage condition.', 'error');
+      if (conditionForm.functional_condition === 'not_working' && !conditionForm.functional_condition_detail) return flash('Select a detailed functional condition.', 'error');
+      await operationsApi.updateOperationsCondition({ ...conditionForm, site_code: conditionForm.site_code || site });
+      flash(`Condition updated for ${conditionForm.device_serial}. Stock state was recalculated without changing holder or site.`);
+      setConditionForm((x) => ({ ...x, device_serial: '', physical_condition_detail: '', functional_condition_detail: '', reason: '' }));
+      await loadSiteData(site);
+    } catch (e2) { flash(e2.message || 'Operations condition update failed.', 'error'); }
   };
 
 
@@ -960,7 +973,7 @@ export default function OperationsLiveWorkspace() {
         <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Action</th><th>Entity</th><th>Entity ID</th><th>Site</th><th>Reason</th><th>Actor</th></tr></thead><tbody>{auditRows.filter((a) => `${a.action_code} ${a.entity_type} ${a.entity_id} ${a.reason} ${a.site_code}`.toLowerCase().includes(search.toLowerCase())).map((a) => <tr key={a.id}><td>{when(a.created_at)}</td><td><Pill tone="info">{a.action_code}</Pill></td><td>{a.entity_type}</td><td className="ol-mono">{a.entity_id || '—'}</td><td>{a.site_code || 'All sites'}</td><td>{a.reason || '—'}</td><td className="ol-mono">{String(a.actor_user_id || '').slice(0, 8) || 'System'}</td></tr>)}</tbody></table>{!auditRows.length && <Empty title="No audit events returned" detail="Events will appear as users, custody sessions, reconciliations and HOTO transactions are recorded."/>}</div>
       </Panel>}
 
-      {page === 'reconcile' && <Panel title="Opening stock reconciliation" subtitle="Use this only during a controlled physical opening-stock count. It writes an audited position and movement event.">
+      {page === 'reconcile' && <><Panel title="Opening stock reconciliation" subtitle="Use this only during a controlled physical opening-stock count. It writes an audited position and movement event.">
         <form className="ol-form-grid" onSubmit={reconcilePosition}>
           <Field label="Scan device Serial / unique IMEI"><ScanInput value={reconcileForm.device_serial} onChange={(value) => setReconcileForm((x) => ({ ...x, device_serial: value }))} required/></Field>
           <Field label="Site"><select value={reconcileForm.site_code || site} onChange={(e) => setReconcileForm({ ...reconcileForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
@@ -972,7 +985,20 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save audited opening position</Button></div>
         </form>
         <div className="ol-form-note">The form refuses to move a device with an active GC / TL holder. Damaged/quarantined HHDs can move to Site IT only for repair; Site IT must receive them against the STO.</div>
-      </Panel>}
+      </Panel>
+      <Panel title="Operations condition / repair reconciliation" subtitle="Use after inspection or repair to update condition of an unheld Operations device. This does not change site, owner department or holder.">
+        <form className="ol-form-grid" onSubmit={updateOperationsCondition}>
+          <Field label="Scan device Serial / unique IMEI"><ScanInput value={conditionForm.device_serial} onChange={(value) => setConditionForm((x) => ({ ...x, device_serial: value }))} required/></Field>
+          <Field label="Site"><select value={conditionForm.site_code || site} onChange={(e) => setConditionForm((x) => ({ ...x, site_code: e.target.value }))}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Physical Condition"><select value={conditionForm.physical_condition} onChange={(e) => setConditionForm((x) => ({ ...x, physical_condition: e.target.value, physical_condition_detail: e.target.value === 'good' ? '' : x.physical_condition_detail }))}><option value="good">Good</option><option value="damaged">Damage</option></select></Field>
+          <Field label="Functional Condition"><select value={conditionForm.functional_condition} onChange={(e) => setConditionForm((x) => ({ ...x, functional_condition: e.target.value, functional_condition_detail: e.target.value === 'working' ? '' : x.functional_condition_detail }))}><option value="working">Working</option><option value="not_working">Non-working</option></select></Field>
+          {conditionForm.physical_condition === 'damaged' && <Field label="Detailed Damage Condition"><select required value={conditionForm.physical_condition_detail} onChange={(e) => setConditionForm((x) => ({ ...x, physical_condition_detail: e.target.value }))}><option value="">Select damage type</option>{['Screen/display damaged','Body/casing damaged','Button/key damaged','Charging port damaged','Battery physically damaged','Connector/cover damaged','Other physical damage'].map((v) => <option key={v}>{v}</option>)}</select></Field>}
+          {conditionForm.functional_condition === 'not_working' && <Field label="Detailed Functional Condition"><select required value={conditionForm.functional_condition_detail} onChange={(e) => setConditionForm((x) => ({ ...x, functional_condition_detail: e.target.value }))}><option value="">Select failure type</option>{['Not powering on','Display not working','Scanner not working','Charging not working','Battery issue','Button/key not working','Connectivity issue','Intermittent functioning','Other functional issue'].map((v) => <option key={v}>{v}</option>)}</select></Field>}
+          <Field label="Repair / inspection remarks"><input value={conditionForm.reason} onChange={(e) => setConditionForm((x) => ({ ...x, reason: e.target.value }))} required placeholder="Enter test result or repair reference"/></Field>
+          <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save condition assessment</Button></div>
+        </form>
+        <div className="ol-form-note">Only unheld Operations stock in Available or Quarantined state can be updated. Non-working remains Quarantined; Working returns to Available. Assigned, in-transit, lost, retired and maintenance devices are not changed.</div>
+      </Panel></>}
 
 
       {page === 'sto' && <StockControlWorkspace
