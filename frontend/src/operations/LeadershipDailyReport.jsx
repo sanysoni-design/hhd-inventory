@@ -34,22 +34,33 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
   const [search,setSearch]=useState('');
-  const [recipients,setRecipients]=useState(()=>localStorage.getItem('hhd-report-recipient-draft')||'');
-  const [cc,setCc]=useState(()=>localStorage.getItem('hhd-report-cc-draft')||'');
+  const [recipients,setRecipients]=useState('');
+  const [cc,setCc]=useState('');
+  const [bcc,setBcc]=useState('');
+  const [sendEnabled,setSendEnabled]=useState(false);
+  const [sendTime,setSendTime]=useState('10:00');
+  const [recipientSaving,setRecipientSaving]=useState(false);
+  const [recipientStatus,setRecipientStatus]=useState('');
   const [activeTab,setActiveTab]=useState('overview');
 
   const load=useCallback(async()=>{
     if(!site) return;
     setLoading(true);setError('');
     try {
-      const [stockRows,txRows,conditionRows]=await Promise.all([
+      const [stockRows,txRows,conditionRows,recipientConfig]=await Promise.all([
         api.exportInventoryLedger(site),
         api.listHotoTransactions(site,500),
         api.getDeviceConditionDashboard(site,reportDate,reportDate,'',500),
+        api.getDailyReportRecipients(site),
       ]);
       setInventory(Array.isArray(stockRows)?stockRows:[]);
       setHoto(Array.isArray(txRows)?txRows:[]);
       setCondition(conditionRows||null);
+      setRecipients((recipientConfig?.to_emails||[]).join(', '));
+      setCc((recipientConfig?.cc_emails||[]).join(', '));
+      setBcc((recipientConfig?.bcc_emails||[]).join(', '));
+      setSendEnabled(Boolean(recipientConfig?.is_enabled));
+      setSendTime(String(recipientConfig?.send_time||'10:00').slice(0,5));
     } catch(e) { setError(e.message||'Report data could not be loaded.'); }
     finally { setLoading(false); }
   },[site,api,reportDate]);
@@ -98,7 +109,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
       stock,dev,tx,cond,all,
     ],`HHD_Daily_Raw_Data_${site.replace(/[^a-z0-9]/gi,'_')}_${reportDate}.xls`);
   };
-  const saveRecipientDraft=()=>{localStorage.setItem('hhd-report-recipient-draft',recipients);localStorage.setItem('hhd-report-cc-draft',cc);};
+  const saveRecipientDraft=async()=>{ const split=(v)=>v.split(/[;,\\n]/).map(x=>x.trim().toLowerCase()).filter(Boolean); setRecipientSaving(true);setRecipientStatus(''); try { await api.saveDailyReportRecipients(site,split(recipients),split(cc),split(bcc),sendEnabled,sendTime);setRecipientStatus('Recipient configuration saved for '+site+'.'); } catch(e){setRecipientStatus(e.message||'Unable to save recipients.');} finally{setRecipientSaving(false);} };
   const copyEmail=async()=>{await navigator.clipboard.writeText(emailHtml);};
   return <div className="ldr-wrap">
     <style>{`
@@ -123,7 +134,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
     </div></section>
     <div className="ldr-tabs">{[['overview','Overview'],['devices','Device reconciliation'],['email','Email distribution']].map(([id,label])=><button key={id} className={activeTab===id?'active':''} onClick={()=>setActiveTab(id)}>{label}</button>)}</div>
     {activeTab==='devices'&&<section className="ldr-card"><div style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'center',flexWrap:'wrap'}}><div><h3>Device-level deployment reconciliation</h3><div className="ldr-sub">One row per HHD serial; transaction totals are not treated as pending device counts.</div></div><label style={{display:'flex',gap:7,alignItems:'center',fontSize:11}}><Search size={14}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search serial / IMEI / holder"/></label></div><div className="ldr-table-wrap"><table className="ldr-table"><thead><tr><th>Serial</th><th>IMEI</th><th>Current state</th><th>Holder ID</th><th>Handover</th><th>Takeover</th><th>Events</th><th>Latest movement</th></tr></thead><tbody>{filteredDevices.map(r=><tr key={r.serial}><td><b>{r.serial}</b></td><td>{r.imei||'Missing'}</td><td>{human(r.currentState)}</td><td>{r.holder||'—'}</td><td>{r.handover}</td><td>{r.takeover}</td><td>{r.events.length}</td><td>{r.lastMovement?new Date(r.lastMovement).toLocaleString('en-IN'):'—'}</td></tr>)}</tbody></table></div></section>}
-    {activeTab==='email'&&<section className="ldr-card"><h3>Daily email distribution</h3><div className="ldr-sub">Recipient configuration is a local draft in this preview. It will be made DC-specific and centrally stored before activation.</div><div className="ldr-mail"><label>To recipients (comma-separated)<input value={recipients} onChange={e=>setRecipients(e.target.value)} placeholder="leadership@company.com, ops@company.com"/></label><label>CC recipients<input value={cc} onChange={e=>setCc(e.target.value)} placeholder="regional.ops@company.com"/></label></div><div style={{display:'flex',gap:8,marginTop:12,flexWrap:'wrap'}}><button className="ldr-btn" onClick={saveRecipientDraft}>Save preview draft</button><button className="ldr-btn" onClick={copyEmail}><Mail size={15}/> Copy email HTML</button></div><div className="ldr-alert">Automated sending is not enabled yet. A sender service and centrally persisted DC recipient list are required. No email will be sent from this preview.</div><div className="ldr-email-preview" style={{marginTop:12,padding:12}}><div style={{fontSize:11,color:'#647b7d',marginBottom:8}}>EMAIL LAYOUT PREVIEW</div><div dangerouslySetInnerHTML={{__html:emailHtml}}/></div></section>}
+    {activeTab==='email'&&<section className="ldr-card"><h3>Daily email distribution</h3><div className="ldr-sub">Recipient configuration is a local draft in this preview. It will be made DC-specific and centrally stored before activation.</div><div className="ldr-mail"><label>To recipients (comma-separated)<input value={recipients} onChange={e=>setRecipients(e.target.value)} placeholder="leadership@company.com, ops@company.com"/></label><label>CC recipients<input value={cc} onChange={e=>setCc(e.target.value)} placeholder="regional.ops@company.com"/></label><label>BCC recipients<input value={bcc} onChange={e=>setBcc(e.target.value)} placeholder="audit@company.com"/></label><label>Daily send time (IST)<input type="time" value={sendTime} onChange={e=>setSendTime(e.target.value)}/></label></div><label style={{display:'flex',gap:8,alignItems:'center',marginTop:12,fontSize:12}}><input type="checkbox" checked={sendEnabled} onChange={e=>setSendEnabled(e.target.checked)}/> Enable scheduled email for this DC (delivery remains inactive until sender setup is completed)</label><div style={{display:'flex',gap:8,marginTop:12,flexWrap:'wrap'}}><button className="ldr-btn" onClick={saveRecipientDraft} disabled={recipientSaving}>{recipientSaving?'Saving…':'Save DC recipients'}</button><button className="ldr-btn" onClick={copyEmail}><Mail size={15}/> Copy email HTML</button></div><div className="ldr-alert">Recipient configuration is stored centrally against this DC. Scheduled sending is not active yet: the email provider and delivery job must be configured and tested before any report is sent. No email is sent by saving this setting.</div>{recipientStatus&&<div className="ldr-sub">{recipientStatus}</div>}<div className="ldr-email-preview" style={{marginTop:12,padding:12}}><div style={{fontSize:11,color:'#647b7d',marginBottom:8}}>EMAIL LAYOUT PREVIEW</div><div dangerouslySetInnerHTML={{__html:emailHtml}}/></div></section>}
     {activeTab==='overview'&&<section className="ldr-card"><h3>Report coverage & controls</h3><div className="ldr-sub">The workbook includes source-level data from the available APIs, plus device reconciliation.</div><div className="ldr-table-wrap"><table className="ldr-table"><tbody><tr><th>Inventory source rows</th><td>{n(inventory.length)}</td><th>Distinct current serials</th><td>{n(currentRows.length)}</td></tr><tr><th>HOTO rows returned</th><td>{n(hoto.length)}</td><th>HOTO rows on date</th><td>{n(transactions.length)}</td></tr><tr><th>Condition changes on date</th><td>{n(condition?.summary?.total_changes||0)}</td><th>Condition detail rows</th><td>{n(conditionDetails.length)}</td></tr><tr><th>HOTO list limit</th><td>500 rows</td><th>IMEI completeness</th><td>Serial reconciliation pending</td></tr></tbody></table></div></section>}
     {loading&&<div className="ldr-sub">Loading report data…</div>}
   </div>;
