@@ -973,7 +973,7 @@ export default function OperationsLiveWorkspace() {
         <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Action</th><th>Entity</th><th>Entity ID</th><th>Site</th><th>Reason</th><th>Actor</th></tr></thead><tbody>{auditRows.filter((a) => `${a.action_code} ${a.entity_type} ${a.entity_id} ${a.reason} ${a.site_code}`.toLowerCase().includes(search.toLowerCase())).map((a) => <tr key={a.id}><td>{when(a.created_at)}</td><td><Pill tone="info">{a.action_code}</Pill></td><td>{a.entity_type}</td><td className="ol-mono">{a.entity_id || '—'}</td><td>{a.site_code || 'All sites'}</td><td>{a.reason || '—'}</td><td className="ol-mono">{String(a.actor_user_id || '').slice(0, 8) || 'System'}</td></tr>)}</tbody></table>{!auditRows.length && <Empty title="No audit events returned" detail="Events will appear as users, custody sessions, reconciliations and HOTO transactions are recorded."/>}</div>
       </Panel>}
 
-      {page === 'reconcile' && <Panel title="Opening stock reconciliation" subtitle="Use this only during a controlled physical opening-stock count. It writes an audited position and movement event.">
+      {page === 'reconcile' && <><Panel title="Opening stock reconciliation" subtitle="Use this only during a controlled physical opening-stock count. It writes an audited position and movement event.">
         <form className="ol-form-grid" onSubmit={reconcilePosition}>
           <Field label="Scan device Serial / unique IMEI"><ScanInput value={reconcileForm.device_serial} onChange={(value) => setReconcileForm((x) => ({ ...x, device_serial: value }))} required/></Field>
           <Field label="Site"><select value={reconcileForm.site_code || site} onChange={(e) => setReconcileForm({ ...reconcileForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
@@ -998,7 +998,7 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save condition assessment</Button></div>
         </form>
         <div className="ol-form-note">Only unheld Operations stock in Available or Quarantined state can be updated. Non-working remains Quarantined; Working returns to Available. Assigned, in-transit, lost, retired and maintenance devices are not changed.</div>
-      </Panel>}
+      </Panel></>}
 
 
       {page === 'sto' && <StockControlWorkspace
