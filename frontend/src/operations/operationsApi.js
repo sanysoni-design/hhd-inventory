@@ -211,6 +211,11 @@ export async function invoke(functionName, body = {}) {
 
 export const operationsApi = {
   getMyContext: () => rpc('hhd_get_my_context'),
+  getDailyReportRecipients: (siteCode) => rpc('hhd_daily_report_get_recipients', { p_site_code: siteCode }),
+  saveDailyReportRecipients: (siteCode, toEmails, ccEmails, bccEmails, enabled = false, sendTime = '10:00') => rpc('hhd_daily_report_save_recipients', {
+    p_site_code: siteCode, p_to_emails: toEmails, p_cc_emails: ccEmails, p_bcc_emails: bccEmails,
+    p_is_enabled: enabled, p_send_time: sendTime,
+  }),
   listSites: () => rpc('hhd_list_sites'),
   getSiteWorkspace: (siteCode) => rpc('hhd_get_site_workspace', { p_site_code: siteCode }),
   getOverviewCurrentHolders: (siteCode) => rpc('hhd_overview_current_holders', { p_site_code: siteCode }),
