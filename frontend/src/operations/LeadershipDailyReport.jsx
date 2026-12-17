@@ -50,7 +50,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
       const [stockRows,txRows,conditionRows,recipientConfig]=await Promise.all([
         api.exportInventoryLedger(site),
         api.getDailyReportHotoTransactions(site,reportDate),
-        api.getDeviceConditionDashboard(site,reportDate,reportDate,'',500),
+        api.getDailyReportConditionChanges(site,reportDate),
         api.getDailyReportRecipients(site),
       ]);
       setInventory(Array.isArray(stockRows)?stockRows:[]);
