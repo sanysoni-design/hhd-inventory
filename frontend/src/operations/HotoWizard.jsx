@@ -524,7 +524,43 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
           {flow === 'handover' && <div className="hw-person-summary"><UserRound size={19}/><div><small>RECEIVING GC / TL</small><strong>{worker?.employee_name} · {worker?.employee_id}</strong><span>{worker?.worker_type}{worker?.manual_override ? ' · Manual override' : ' · HR master validated'}</span></div></div>}
           {flow === 'takeover' && <div className="hw-current-holder"><small>RETURNED BY GC / TL</small><strong>{currentHolder?.employee_name || currentHolder?.employee_id || 'Current holder'}</strong><span>{currentHolder?.employee_id || '—'} · Destination: Operations Inventory</span></div>}
           {deviceSummary}
-          <div className="hw-alert hw-alert-info"><ShieldAlert size={17}/><span>Physical and functional condition are not assessed during HOTO. The device’s existing recorded condition will be retained.</span></div>
+          <section className="hw-condition-panel">
+            <div className="hw-condition-heading">
+              <div><small>DEVICE CONDITION ASSESSMENT</small><strong>Record the HHD's current condition</strong></div>
+              <span>Required before confirmation</span>
+            </div>
+            <p className="hw-subtitle">Physically inspect the device and select both conditions. Existing recorded values are preselected; update them only after verification.</p>
+            <div className="hw-condition-grid">
+              <fieldset className="hw-condition-field">
+                <legend>Physical condition</legend>
+                <div className="hw-condition-options">
+                  <label className={physicalCondition === 'good' ? 'selected' : ''}><input type="radio" name="physical-condition" value="good" checked={physicalCondition === 'good'} onChange={() => { setPhysicalCondition('good'); setPhysicalConditionDetail(''); }}/>Good</label>
+                  <label className={physicalCondition === 'damaged' ? 'selected' : ''}><input type="radio" name="physical-condition" value="damaged" checked={physicalCondition === 'damaged'} onChange={() => setPhysicalCondition('damaged')}/>Damage</label>
+                </div>
+                {physicalCondition === 'damaged' && <label className="hw-condition-detail">Detailed damage condition
+                  <select required value={physicalConditionDetail} onChange={(event) => setPhysicalConditionDetail(event.target.value)}>
+                    <option value="">Select damage type</option>
+                    {PHYSICAL_DETAILS.map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </label>}
+              </fieldset>
+              <fieldset className="hw-condition-field">
+                <legend>Functional condition</legend>
+                <div className="hw-condition-options">
+                  <label className={functionalCondition === 'working' ? 'selected' : ''}><input type="radio" name="functional-condition" value="working" checked={functionalCondition === 'working'} onChange={() => { setFunctionalCondition('working'); setFunctionalConditionDetail(''); }}/>Working</label>
+                  <label className={functionalCondition === 'not_working' ? 'selected' : ''}><input type="radio" name="functional-condition" value="not_working" checked={functionalCondition === 'not_working'} onChange={() => setFunctionalCondition('not_working')}/>Non-working</label>
+                </div>
+                {functionalCondition === 'not_working' && <label className="hw-condition-detail">Detailed functional condition
+                  <select required value={functionalConditionDetail} onChange={(event) => setFunctionalConditionDetail(event.target.value)}>
+                    <option value="">Select failure type</option>
+                    {FUNCTIONAL_DETAILS.map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </label>}
+              </fieldset>
+            </div>
+            {functionalCondition === 'not_working' && <div className="hw-alert hw-alert-warn"><AlertTriangle size={17}/><span>Non-working HHDs can still be handed over / taken over. On takeover, the HHD is received into Operations as Quarantined and cannot be redeployed until cleared.</span></div>}
+            {physicalCondition === 'damaged' && functionalCondition === 'working' && <div className="hw-alert hw-alert-info"><ShieldAlert size={17}/><span>Physical damage alone does not quarantine a working HHD.</span></div>}
+          </section>
           <label className="hw-notes">Remarks <span>Optional</span>
             <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} placeholder="Add a transaction note if required"/>
           </label>
