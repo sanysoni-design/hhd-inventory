@@ -648,13 +648,6 @@ export default function OperationsLiveWorkspace() {
     return acc;
   }, {});
   const shiftWiseSummaryRows = Object.values(shiftWiseSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift));
-  const hotoSummaryRows = Object.values(hotoDeploymentSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift) || a.gcName.localeCompare(b.gcName));
-  const hotoPageSize = 10;
-  const hotoHistoryPageCount = Math.max(1, Math.ceil(filteredHotoReportRows.length / hotoPageSize));
-  const hotoSummaryPageCount = Math.max(1, Math.ceil(hotoSummaryRows.length / hotoPageSize));
-  const pagedHotoHistoryRows = filteredHotoReportRows.slice((hotoHistoryPage - 1) * hotoPageSize, hotoHistoryPage * hotoPageSize);
-  const pagedHotoSummaryRows = hotoSummaryRows.slice((hotoSummaryPage - 1) * hotoPageSize, hotoSummaryPage * hotoPageSize);
-  const pageRange = (pageNumber, total, pageCount) => total ? `Showing ${(pageNumber - 1) * hotoPageSize + 1}–${Math.min(pageNumber * hotoPageSize, total)} of ${total} records · Page ${pageNumber} of ${pageCount}` : 'Showing 0 records · Page 1 of 1';
   const hotoDeploymentSummary = filteredHotoReportRows.reduce((acc, row) => {
     const type = String(row.transaction_type || '').toLowerCase();
     const isTakeover = type.includes('takeover') || type.includes('return');
@@ -666,6 +659,13 @@ export default function OperationsLiveWorkspace() {
     if (row.device_serial) acc[key].devices.add(row.device_serial);
     return acc;
   }, {});
+  const hotoSummaryRows = Object.values(hotoDeploymentSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift) || a.gcName.localeCompare(b.gcName));
+  const hotoPageSize = 10;
+  const hotoHistoryPageCount = Math.max(1, Math.ceil(filteredHotoReportRows.length / hotoPageSize));
+  const hotoSummaryPageCount = Math.max(1, Math.ceil(hotoSummaryRows.length / hotoPageSize));
+  const pagedHotoHistoryRows = filteredHotoReportRows.slice((hotoHistoryPage - 1) * hotoPageSize, hotoHistoryPage * hotoPageSize);
+  const pagedHotoSummaryRows = hotoSummaryRows.slice((hotoSummaryPage - 1) * hotoPageSize, hotoSummaryPage * hotoPageSize);
+  const pageRange = (pageNumber, total, pageCount) => total ? `Showing ${(pageNumber - 1) * hotoPageSize + 1}–${Math.min(pageNumber * hotoPageSize, total)} of ${total} records · Page ${pageNumber} of ${pageCount}` : 'Showing 0 records · Page 1 of 1';
   const exportHotoDeploymentReport = () => {
     const columns = [
       ['Shift Date', (r) => r.shift_date || r.shift_business_date], ['Shift', (r) => r.shift_code],
