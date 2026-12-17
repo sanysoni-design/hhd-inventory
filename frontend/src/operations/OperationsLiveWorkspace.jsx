@@ -640,6 +640,14 @@ export default function OperationsLiveWorkspace() {
     const takeover = isHotoTakeover(row);
     return String((takeover ? row.from_holder_employee_id : row.to_holder_employee_id) || (takeover ? row.from_holder_name : row.to_holder_name) || '').trim().toLowerCase();
   }).filter(Boolean)).size;
+  const shiftWiseSummary = filteredHotoReportRows.reduce((acc, row) => {
+    const key = [row.shift_date || row.shift_business_date || 'unknown', row.shift_code || 'unknown'].join('|');
+    if (!acc[key]) acc[key] = { date: row.shift_date || row.shift_business_date || '—', shift: row.shift_code || '—', handovers: 0, takeovers: 0, devices: new Set() };
+    if (isHotoTakeover(row)) acc[key].takeovers += 1; else acc[key].handovers += 1;
+    if (row.device_serial) acc[key].devices.add(String(row.device_serial).trim().toUpperCase());
+    return acc;
+  }, {});
+  const shiftWiseSummaryRows = Object.values(shiftWiseSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift));
   const hotoSummaryRows = Object.values(hotoDeploymentSummary).sort((a,b) => b.date.localeCompare(a.date) || a.shift.localeCompare(b.shift) || a.gcName.localeCompare(b.gcName));
   const hotoPageSize = 10;
   const hotoHistoryPageCount = Math.max(1, Math.ceil(filteredHotoReportRows.length / hotoPageSize));
@@ -1086,6 +1094,9 @@ export default function OperationsLiveWorkspace() {
             <span>Takeover Transactions <b>{fmt(takenOverHhdCount)}</b></span>
             <span>Unique GC/TL Holders <b>{fmt(uniqueGcTlHolders)}</b></span>
           </div>
+          <Panel title="Shift-wise Summary" subtitle="Consolidated activity for each business date and shift. HHD count is unique serials within the shift.">
+            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th><th>Pending (count difference)</th></tr></thead><tbody>{shiftWiseSummaryRows.map((g) => <tr key={g.date + '-' + g.shift}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td><td>{g.handovers-g.takeovers}</td></tr>)}{!shiftWiseSummaryRows.length && <tr><td colSpan="6"><Empty title="No shift summary available" detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
+          </Panel>
           <Panel title="Shift-wise summary" subtitle="One row per shift date, shift code and GC/TL identity. Device count is unique HHD serials in that group.">
             <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>GC / TL name</th><th>Employee ID</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th></tr></thead><tbody>{pagedHotoSummaryRows.map((g) => <tr key={[g.date,g.shift,g.gcId].join('-')}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td>{g.gcName}</td><td className="ol-mono">{g.gcId}</td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td></tr>)}{!hotoSummaryRows.length && <tr><td colSpan="7"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No HOTO transactions found'} detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
             <div className="ol-hoto-pagination"><span>{pageRange(hotoSummaryPage, hotoSummaryRows.length, hotoSummaryPageCount)}</span><div><Button tone="secondary" disabled={hotoSummaryPage <= 1} onClick={() => setHotoSummaryPage((p) => Math.max(1,p-1))}>Previous</Button><Button tone="secondary" disabled={hotoSummaryPage >= hotoSummaryPageCount} onClick={() => setHotoSummaryPage((p) => Math.min(hotoSummaryPageCount,p+1))}>Next</Button></div></div>
