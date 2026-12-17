@@ -49,7 +49,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
     try {
       const [stockRows,txRows,conditionRows,recipientConfig]=await Promise.all([
         api.exportInventoryLedger(site),
-        api.listHotoTransactions(site,500),
+        api.getDailyReportHotoTransactions(site,reportDate),
         api.getDeviceConditionDashboard(site,reportDate,reportDate,'',500),
         api.getDailyReportRecipients(site),
       ]);
