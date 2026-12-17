@@ -137,3 +137,21 @@
  .hw-modal{padding:18px}
  .hw-modal-actions{flex-direction:column}
 }
+
+/* HOTO condition assessment confirmation panel */
+.hw-condition-panel{margin:16px 0 14px;padding:15px;border:1px solid #d9e9e0;border-radius:13px;background:#fbfefc}
+.hw-condition-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hw-condition-heading>div{display:grid;gap:4px}
+.hw-condition-heading small{font-size:9px;font-weight:900;letter-spacing:.11em;color:#008a71}
+.hw-condition-heading strong{font-size:14px;color:#20392d}
+.hw-condition-heading>span{font-size:9px;font-weight:800;color:#167357;background:#e8f6ef;border-radius:20px;padding:6px 9px}
+.hw-condition-panel>.hw-subtitle{margin:8px 0 12px;font-size:11px;line-height:1.5;color:#6d7d73}
+.hw-condition-field{min-width:0;margin:0;border:1px solid #e0eae4;border-radius:10px;padding:11px;background:#fff}
+.hw-condition-field legend{padding:0 4px;font-size:11px;font-weight:850;color:#385245}
+.hw-condition-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hw-condition-options label{display:flex;align-items:center;gap:7px;min-height:38px;padding:8px;border:1px solid #e1eae5;border-radius:8px;font-size:11px;font-weight:750;color:#40594b;cursor:pointer}
+.hw-condition-options label.selected{border-color:#008a71;background:#eff9f3;color:#126849}
+.hw-condition-options input{accent-color:#008a71}
+.hw-condition-detail{display:grid;gap:6px;margin-top:11px;font-size:10px;font-weight:800;color:#435b4e}
+.hw-condition-detail select{width:100%;min-height:39px;padding:8px 9px;border:1px solid #dce7e1;border-radius:8px;background:#fff;color:#30483d;font:inherit;font-size:11px}
+.hw-condition-detail select:focus{outline:2px solid #008a7130;border-color:#008a71}
