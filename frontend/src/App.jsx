@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import OperationsWorkspace from './operations/OperationsWorkspace.jsx';
 import OperationsLiveWorkspace from './operations/OperationsLiveWorkspace.jsx';
 import StoWorkflowPreview from './operations/StoWorkflowPreview.jsx';
+import HotoConditionPreview from './operations/HotoConditionPreview.jsx';
 import {
   LayoutDashboard, Inbox, ScanLine, Boxes, ClipboardList, Settings, RefreshCw, ShieldCheck,
   X, Search, Truck, CheckCircle2, AlertTriangle, User, MapPin, Trash2, Send, LogOut, Lock, Upload, Camera,
@@ -164,8 +165,10 @@ export default function App() {
   const legacy = params.get('legacy') === '1';
   const preview = params.get('ops-ui') === 'preview';
   const stoPreview = params.get('sto-preview') === '1';
+  const hotoConditionPreview = params.get('hoto-condition-preview') === '1';
   if (legacy) return <LegacyApp />;
   if (stoPreview) return <StoWorkflowPreview />;
+  if (hotoConditionPreview) return <HotoConditionPreview />;
   if (preview) return <OperationsWorkspace />;
   return <OperationsLiveWorkspace />;
 }
