@@ -316,7 +316,7 @@ export default function OperationsLiveWorkspace() {
     if (!site || !can('hoto', 'view')) return;
     setHotoReportLoading(true);
     try {
-      const rows = await operationsApi.listHotoTransactions(site, 500);
+      const rows = await operationsApi.listHotoTransactions(site, 5000);
       setHotoReportRows(Array.isArray(rows) ? rows : []);
     } catch (e) {
       flash(e.message || 'Shift-wise deployment report could not be loaded.', 'error');
