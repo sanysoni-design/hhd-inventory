@@ -29,6 +29,7 @@ function Bar({label,value,max,sub}) {
 export default function LeadershipDailyReport({site, api, canExport=true}) {
   const [reportDate,setReportDate]=useState(()=>dateOnly(new Date(Date.now()-86400000)));
   const [inventory,setInventory]=useState([]);
+  const [inventoryMaster,setInventoryMaster]=useState([]);
   const [hoto,setHoto]=useState([]);
   const [condition,setCondition]=useState(null);
   const [loading,setLoading]=useState(false);
@@ -47,13 +48,15 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
     if(!site) return;
     setLoading(true);setError('');
     try {
-      const [stockRows,txRows,conditionRows,recipientConfig]=await Promise.all([
+      const [stockRows,masterRows,txRows,conditionRows,recipientConfig]=await Promise.all([
         api.exportInventoryLedger(site),
+        api.getDailyReportInventoryMaster(site),
         api.getDailyReportHotoTransactions(site,reportDate),
         api.getDailyReportConditionChanges(site,reportDate),
         api.getDailyReportRecipients(site),
       ]);
       setInventory(Array.isArray(stockRows)?stockRows:[]);
+      setInventoryMaster(Array.isArray(masterRows)?masterRows:[]);
       setHoto(Array.isArray(txRows)?txRows:[]);
       setCondition(conditionRows||null);
       setRecipients((recipientConfig?.to_emails||[]).join(', '));
@@ -66,12 +69,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
   },[site,api,reportDate]);
   useEffect(()=>{load();},[load]);
 
-  const snapshots=useMemo(()=>inventory.filter(x=>x.record_type==='current_status_snapshot'||x.record_type==='current_position'||x.record_type==='snapshot'),[inventory]);
-  const currentRows=useMemo(()=>{
-    const map=new Map();
-    inventory.forEach(row=>{if(row.device_serial && !map.has(row.device_serial)) map.set(row.device_serial,row);});
-    return [...map.values()];
-  },[inventory]);
+  const currentRows=useMemo(()=>inventoryMaster.map(r=>{const p=r.stock_position||{};return {...r,device_serial:r.device_serial||r.Serial,site_code:p.site_code||site,current_stock_status:p.stock_state||'No stock position',current_owner_department:p.owner_department||'',current_holder_employee_id:p.current_holder_employee_id||'',current_physical_condition:p.physical_condition||'',current_functional_condition:p.functional_condition||'',current_position_updated_at:p.updated_at||'',stock_state:p.stock_state||'No stock position'};}),[inventoryMaster,site]);
   const transactions=useMemo(()=>hoto.filter(r=>String(r.shift_business_date||r.shift_date||'').slice(0,10)===reportDate),[hoto,reportDate]);
   const deviceRows=useMemo(()=>{
     const map=new Map();
@@ -99,6 +97,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
   const emailHtml=`<div style="font-family:Arial,sans-serif;color:#172b3a;max-width:760px;margin:auto"><div style="background:#063f3a;color:white;padding:22px 26px;border-radius:14px 14px 0 0"><div style="font-size:11px;letter-spacing:2px;opacity:.8">SHADOWFAX · OPERATIONS CONTROL</div><h1 style="margin:8px 0 4px;font-size:24px">Daily HHD Control Report</h1><div style="opacity:.85">${cell(site)} · ${cell(reportDate)} · Day -1</div></div><div style="padding:20px;border:1px solid #dbe5e3;border-top:0"><table width="100%" cellpadding="8"><tr>${[['Total HHD',currentRows.length],['Deployed',assigned],['Available',available],['Processed',uniqueHhd]].map(([l,v])=>`<td style="background:#f2f7f6;border-radius:8px"><small>${l}</small><h2 style="margin:4px 0">${n(v)}</h2></td>`).join('')}</tr></table><h3>Shift deployment</h3><table width="100%" cellpadding="8" style="border-collapse:collapse"><tr><th align="left">Shift</th><th>Handovers</th><th>Takeovers</th></tr>${shifts.map(s=>`<tr><td>${s.shift}</td><td align="center">${s.handovers}</td><td align="center">${s.takeovers}</td></tr>`).join('')}</table><h3>Condition transitions</h3><p>Physical transitions: ${physicalTransitions.length} events · ${new Set(physicalTransitions.map(x=>x.device_serial)).size} HHDs</p><p>Functional transitions: ${functionalTransitions.length} events · ${new Set(functionalTransitions.map(x=>x.device_serial)).size} HHDs</p><p style="color:#64748b;font-size:11px">Generated from recorded HHD Tracking data. Device-level reconciliation and raw workbook are attached separately.</p></div></div>`;
 
   const exportRaw=()=>{
+    const master=sheetFromObjects('Device Master Raw',inventoryMaster);
     const stock=sheetFromObjects('Inventory Snapshot',currentRows);
     const tx=sheetFromObjects('HOTO Transactions',transactions);
     const cond=sheetFromObjects('Condition Changes',conditionDetails);
@@ -106,7 +105,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
     const all=sheetFromObjects('All Ledger Rows',inventory);
     downloadWorkbook([
       {name:'Executive Summary',rows:[['Metric','Value'],['Reporting DC',site],['Reporting date',reportDate],['Total HHD serials',currentRows.length],['Unique HHDs transacted',uniqueHhd],['HOTO rows returned',hoto.length],['HOTO rows in date',transactions.length],['Condition history rows',conditionDetails.length],['IMEI coverage','To be reconciled with serial master']]},
-      stock,dev,tx,cond,all,
+      master,stock,dev,tx,cond,all,
     ],`HHD_Daily_Raw_Data_${site.replace(/[^a-z0-9]/gi,'_')}_${reportDate}.xls`);
   };
   const saveRecipientDraft=async()=>{ const split=(v)=>v.split(/[;,\\n]/).map(x=>x.trim().toLowerCase()).filter(Boolean); setRecipientSaving(true);setRecipientStatus(''); try { await api.saveDailyReportRecipients(site,split(recipients),split(cc),split(bcc),sendEnabled,sendTime);setRecipientStatus('Recipient configuration saved for '+site+'.'); } catch(e){setRecipientStatus(e.message||'Unable to save recipients.');} finally{setRecipientSaving(false);} };
@@ -126,7 +125,7 @@ export default function LeadershipDailyReport({site, api, canExport=true}) {
     </div>
     <div className="ldr-grid">
       <section className="ldr-card"><h3>Shift deployment pulse</h3><div className="ldr-sub">Transactions and distinct device-level activity · {reportDate}</div><div className="ldr-bars">{shifts.map(s=><div key={s.shift}><div className="ldr-bar-label"><b>Shift {s.shift}</b><strong>{n(s.handovers)} handovers · {n(s.takeovers)} takeovers</strong></div><Bar label="Handovers" value={s.handovers} max={Math.max(1,...shifts.flatMap(x=>[x.handovers,x.takeovers]))}/><Bar label="Takeovers" value={s.takeovers} max={Math.max(1,...shifts.flatMap(x=>[x.handovers,x.takeovers]))}/></div>)}</div></section>
-      <section className="ldr-card"><h3>Current condition exposure</h3><div className="ldr-sub">Current position snapshot · {site}</div><div className="ldr-stats" style={{gridTemplateColumns:'repeat(2,1fr)',margin:'8px 0'}}><Stat label="Damaged" value={damagedNow} note="Physical condition" icon={AlertTriangle} tone="amber"/><Stat label="Non-working" value={nonWorkingNow} note="Functional condition" icon={Wrench} tone="red"/></div><div className="ldr-sub">Inventory rows are based on available ledger fields; unknown conditions remain unclassified.</div></section>
+      <section className="ldr-card"><h3>Current condition exposure</h3><div className="ldr-sub">Current position snapshot · {site}</div><div className="ldr-stats" style={{gridTemplateColumns:'repeat(2,1fr)',margin:'8px 0'}}><Stat label="Damaged" value={damagedNow} note="Physical condition" icon={AlertTriangle} tone="amber"/><Stat label="Non-working" value={nonWorkingNow} note="Functional condition" icon={Wrench} tone="red"/></div><div className="ldr-sub">Inventory rows are based on the device master joined to stock positions; unknown conditions remain unclassified.</div></section>
     </div>
     <section className="ldr-card"><h3>Condition transitions</h3><div className="ldr-sub">Counts below represent unique HHDs per transition and detail category, with event counts shown separately.</div><div className="ldr-grid">
       <div><h4 style={{fontSize:12}}>Physical: Good → Damaged and other transitions</h4><div className="ldr-table-wrap"><table className="ldr-table"><thead><tr><th>Transition</th><th>Damage category</th><th>HHDs</th><th>Events</th></tr></thead><tbody>{physicalCounts.map((r,i)=><tr key={i}><td>{r.label}</td><td>{r.detail}</td><td>{r.devices}</td><td>{r.events}</td></tr>)}{!physicalCounts.length&&<tr><td colSpan="4">No physical transition records for this date.</td></tr>}</tbody></table></div></div>
