@@ -14,6 +14,7 @@ import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
 import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
 import StockControlWorkspace from './StockControlWorkspace.jsx';
+import LeadershipDailyReport from './LeadershipDailyReport.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -602,6 +603,7 @@ export default function OperationsLiveWorkspace() {
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
     if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
+    if (can('inventory', 'view') && can('hoto', 'view') && can('inventory', 'condition_history')) items.push({ id: 'leadership-report', label: 'Leadership Daily Report', icon: LayoutDashboard });
     if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('hoto', 'view')) items.push({ id: 'hoto-report', label: 'Shift-wise HHD Deployment', icon: FileClock });
@@ -1009,6 +1011,8 @@ export default function OperationsLiveWorkspace() {
         flash={flash}
         onRefresh={() => loadSiteData(site)}
       />}
+
+      {page === 'leadership-report' && <LeadershipDailyReport site={site} api={operationsApi} canExport={can('inventory', 'view') && can('hoto', 'view')}/>}
 
       {page === 'condition-dashboard' && <div>
         <Panel title="Weekly device condition changes" subtitle="Physical and functional condition changes captured from device stock-position updates.">
