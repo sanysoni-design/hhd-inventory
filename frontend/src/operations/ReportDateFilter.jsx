@@ -27,10 +27,10 @@ export const getReportDateRange = (preset = 'today') => {
   if (preset === 'this-week') {
     const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
     const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
-    return { preset, fromDate: shiftDate(today, mondayOffset), toDate: shiftDate(today, mondayOffset + 6) };
+    return { preset, fromDate: shiftDate(today, mondayOffset), toDate: today };
   }
   if (preset === 'this-month') {
-    return { preset, fromDate: `${today.slice(0, 7)}-01`, toDate: shiftDate(`${today.slice(0, 7)}-01`, new Date(Date.UTC(Number(today.slice(0,4)), Number(today.slice(5,7)), 0)).getUTCDate() - 1) };
+    return { preset, fromDate: `${today.slice(0, 7)}-01`, toDate: today };
   }
   if (preset === 'custom') return { preset, fromDate: today, toDate: today };
   return { preset: 'today', fromDate: today, toDate: today };
@@ -39,7 +39,7 @@ export const getReportDateRange = (preset = 'today') => {
 export default function ReportDateFilter({ value, onChange }) {
   const range = value || getReportDateRange('today');
   const selectPreset = (preset) => onChange(getReportDateRange(preset));
-  const updateCustomDate = (key, date) => onChange({ ...range, preset: 'custom', [key]: date });
+  const updateCustomDate = (key, date) => onChange({ ...range, preset: 'custom', [key]: date, ...(key === 'fromDate' && range.toDate < date ? { toDate: date } : {}) });
   return (
     <div className="ol-report-date-filter">
       <label className="ol-field">
