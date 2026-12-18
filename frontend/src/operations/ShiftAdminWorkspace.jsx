@@ -11,6 +11,16 @@ const nowKolkataInput = () => new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 }).format(new Date()).replace(' ', 'T');
+const normalizeTime = (value) => {
+  if (!value) return '';
+  const match = String(value).trim().match(/^([01]\\d|2[0-3]):([0-5]\\d)(?::[0-5]\\d(?:\\.\\d+)?)?$/);
+  return match ? `${match[1]}:${match[2]}` : '';
+};
+const normalizeShift = (shift) => ({
+  ...shift,
+  start: normalizeTime(shift?.start),
+  end: normalizeTime(shift?.end),
+});
 const displayTime = (value) => value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—';
 
 function AdminPanel({ title, subtitle, children, action }) {
@@ -39,7 +49,7 @@ export default function ShiftAdminWorkspace({ site, onSaved }) {
     setActive(current || null);
     const latest = (Array.isArray(history) ? history : []).slice().sort((a, b) =>
       String(b.effective_from).localeCompare(String(a.effective_from)))[0];
-    if (latest?.shifts) setShifts(latest.shifts);
+    if (latest?.shifts) setShifts(latest.shifts.map(normalizeShift));
   }, [site]);
 
   useEffect(() => {
@@ -58,12 +68,12 @@ export default function ShiftAdminWorkspace({ site, onSaved }) {
         throw new Error('Configure Shift A, B and C exactly once.');
       }
       for (const s of shifts) {
-        if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(s.start) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(s.end) || s.start === s.end) {
+        const start = normalizeTime(s.start);\n        const end = normalizeTime(s.end);\n        if (!start || !end || start === end) {
           throw new Error(`Shift ${s.code} requires valid, non-identical start and end times.`);
         }
       }
       const effectiveAt = `${effectiveFrom}:00+05:30`;
-      const result = await operationsApi.saveSiteShiftSchedule(site, effectiveAt, shifts);
+      const payload = shifts.map(normalizeShift);\n      const result = await operationsApi.saveSiteShiftSchedule(site, effectiveAt, payload);
       setNotice(`Schedule version ${result.version} saved. Overlap: ${result.overlap_minutes} minute(s); gaps: ${result.gap_minutes} minute(s).`);
       await refresh();
       if (onSaved) await onSaved();
