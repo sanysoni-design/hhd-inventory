@@ -145,8 +145,7 @@ export default function OperationsLiveWorkspace() {
   const [hotoSummaryPage, setHotoSummaryPage] = useState(1);
   const [holderRows, setHolderRows] = useState([]);
   const [holderRegisterSite, setHolderRegisterSite] = useState('');
-  const [holderDateFrom, setHolderDateFrom] = useState('');
-  const [holderDateTo, setHolderDateTo] = useState('');
+  const [holderDateRange, setHolderDateRange] = useState(() => getReportDateRange('today'));
   const [holderTypeFilter, setHolderTypeFilter] = useState('all');
   const [stoRows, setStoRows] = useState([]);
   const [stoScans, setStoScans] = useState([]);
@@ -632,11 +631,18 @@ export default function OperationsLiveWorkspace() {
     return q.includes(hotoReportSearch.toLowerCase());
   });
   const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
-  const handedOverHhdCount = filteredHotoReportRows.filter((row) => !isHotoTakeover(row)).length;
-  const takenOverHhdCount = filteredHotoReportRows.filter(isHotoTakeover).length;
-  const pendingHhdCount = handedOverHhdCount - takenOverHhdCount;
+  const handedOverHhdSerials = new Set(filteredHotoReportRows
+    .filter((row) => !isHotoTakeover(row))
+    .map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean));
+  const takenOverHhdSerials = new Set(filteredHotoReportRows
+    .filter(isHotoTakeover)
+    .map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean));
+  const pendingHhdSerials = new Set([...handedOverHhdSerials].filter((serial) => !takenOverHhdSerials.has(serial)));
+  const handedOverHhdCount = handedOverHhdSerials.size;
+  const takenOverHhdCount = takenOverHhdSerials.size;
+  const pendingHhdCount = pendingHhdSerials.size;
   const totalOperationsHhds = can('inventory', 'view')
-    ? holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations' && String(row.stock_state || '').toLowerCase() === 'available').length
+    ? new Set(holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations').map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean)).size
     : null;
   const uniqueGcTlHolders = new Set(filteredHotoReportRows.map((row) => {
     const takeover = isHotoTakeover(row);
@@ -697,9 +703,11 @@ export default function OperationsLiveWorkspace() {
     if (!query.includes(search.toLowerCase())) return false;
     const holder = d.current_gc_tl_name ? 'gc_tl' : String(d.current_holder_type || '').toLowerCase().includes('asset') || ['site_it', 'it'].includes(String(d.owner_department || '').toLowerCase()) ? 'asset_manager' : String(d.owner_department || '').toLowerCase() === 'operations' ? 'operations' : 'other';
     if (holderTypeFilter !== 'all' && holder !== holderTypeFilter) return false;
-    const hotoDate = d.last_hoto_at ? new Date(d.last_hoto_at) : null;
-    if (holderDateFrom && (!hotoDate || hotoDate < new Date(`${holderDateFrom}T00:00:00`))) return false;
-    if (holderDateTo && (!hotoDate || hotoDate > new Date(`${holderDateTo}T23:59:59.999`))) return false;
+    const hotoDate = d.last_hoto_at
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d.last_hoto_at))
+      : '';
+    if (holderDateRange.fromDate && (!hotoDate || hotoDate < holderDateRange.fromDate)) return false;
+    if (holderDateRange.toDate && (!hotoDate || hotoDate > holderDateRange.toDate)) return false;
     return true;
   });
   const exportHolderRegister = () => {
@@ -828,7 +836,7 @@ export default function OperationsLiveWorkspace() {
         <div className="ol-metric-grid">
           <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working; subject to STO / Asset Manager custody validation" icon={Boxes} tone="blue"/>
           <Metric title="GC / TL deployed HHDs" value={fmt(summary.assigned)} note="Physical devices currently held on shift" icon={Smartphone} tone="violet"/>
-          <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
+          <Metric title="Damaged / quarantine / maintenance" value={fmt(summary.quarantined)} note="Damaged unassigned, quarantined or under maintenance" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
         <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL names are visible to users with site inventory-view permission, without exposing HOTO history." action={<div className="ol-actions-inline"><Pill tone="info">{filteredHolderRows.length} devices</Pill><Button tone="secondary" onClick={exportHolderRegister} disabled={!filteredHolderRows.length}><Download size={15}/> Export CSV</Button></div>}>
@@ -836,11 +844,10 @@ export default function OperationsLiveWorkspace() {
             <label className="ol-holder-search"><span>Search</span><div className="ol-toolbar"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search IMEI, serial, GC name or employee ID"/></div></label>
             <Field label="Site"><select value={holderRegisterSite || site} onChange={async (e) => { const nextSite = e.target.value; setHolderRegisterSite(nextSite); try { setBusy(true); const rows = await operationsApi.getOverviewCurrentHolders(nextSite); setHolderRows(Array.isArray(rows) ? rows : []); } catch (err) { flash(err.message || 'Unable to load holder register for this site.', 'error'); } finally { setBusy(false); } }}><option value="">Select site</option>{(isAdmin ? siteOptions : roleAssignments.filter((r) => r.site_code !== '*').map((r) => r.site_code).filter((v, i, a) => a.indexOf(v) === i)).map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
             <Field label="Current holder"><select value={holderTypeFilter} onChange={(e) => setHolderTypeFilter(e.target.value)}><option value="all">All holders</option><option value="gc_tl">With GC / TL</option><option value="operations">Operations</option><option value="asset_manager">Asset Manager / Site IT</option><option value="other">Other / in transit</option></select></Field>
-            <Field label="Last HOTO from"><input type="date" value={holderDateFrom} onChange={(e) => setHolderDateFrom(e.target.value)}/></Field>
-            <Field label="Last HOTO to"><input type="date" value={holderDateTo} onChange={(e) => setHolderDateTo(e.target.value)}/></Field>
-            <Button tone="secondary" onClick={() => { setHolderDateFrom(''); setHolderDateTo(''); setHolderTypeFilter('all'); setSearch(''); }}>Clear filters</Button>
+            <ReportDateFilter value={holderDateRange} onChange={setHolderDateRange}/>
+            <Button tone="secondary" onClick={() => { setHolderDateRange(getReportDateRange('today')); setHolderTypeFilter('all'); setSearch(''); }}>Clear filters</Button>
           </div>
-          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{filteredHolderRows.map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!filteredHolderRows.length && <tr><td colSpan="9"><Empty title="No matching device positions" detail="Adjust the date, holder, site or search filters."/></td></tr>}</tbody></table></div>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{filteredHolderRows.map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!filteredHolderRows.length && <tr><td colSpan="9"><Empty title="No matching device positions" detail="Adjust the reporting period, holder, site or search filters."/></td></tr>}</tbody></table></div>
         </Panel>
         <div className="ol-two-col">
           <Panel title="Shift custody control" subtitle="Deploy eligible Operations HHDs through Custodian shift sessions and verified HOTO.">
@@ -1084,9 +1091,9 @@ export default function OperationsLiveWorkspace() {
           </div>
           <div className="ol-metric-grid ol-hoto-kpi-grid">
             <Metric title="Total HHDs" value={totalOperationsHhds == null ? '—' : fmt(totalOperationsHhds)} note="Available with Operations" icon={Smartphone} tone="blue"/>
-            <Metric title="Handed Over HHDs" value={fmt(handedOverHhdCount)} note="Handover events in selected filters" icon={ArrowLeftRight} tone="violet"/>
-            <Metric title="Taken Over HHDs" value={fmt(takenOverHhdCount)} note="Takeover / return events in selected filters" icon={CheckCircle2} tone="amber"/>
-            <Metric title="Pending HHDs" value={fmt(pendingHhdCount)} note="Handovers minus takeovers" icon={Clock3} tone="blue"/>
+            <Metric title="Unique HHDs Handed Over" value={fmt(handedOverHhdCount)} note="Distinct device serials handed over in selected filters" icon={ArrowLeftRight} tone="violet"/>
+            <Metric title="Unique HHDs Taken Over" value={fmt(takenOverHhdCount)} note="Distinct device serials taken over / returned in selected filters" icon={CheckCircle2} tone="amber"/>
+            <Metric title="Unique Pending HHDs" value={fmt(pendingHhdCount)} note="Distinct handed-over devices without a takeover in selected filters" icon={Clock3} tone="blue"/>
           </div>
           <div className="ol-hoto-transaction-summary">
             <strong>Transaction Summary</strong>
