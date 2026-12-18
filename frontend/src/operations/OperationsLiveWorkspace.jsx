@@ -14,6 +14,8 @@ import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
 import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
 import StockControlWorkspace from './StockControlWorkspace.jsx';
+import ProcessWiseDeploymentReport from './ProcessWiseDeploymentReport.jsx';
+import ReportDateFilter, { getReportDateRange } from './ReportDateFilter.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -136,8 +138,7 @@ export default function OperationsLiveWorkspace() {
   const [movementRows, setMovementRows] = useState([]);
   const [hotoReportRows, setHotoReportRows] = useState([]);
   const [hotoReportLoading, setHotoReportLoading] = useState(false);
-  const [hotoReportDateFrom, setHotoReportDateFrom] = useState('');
-  const [hotoReportDateTo, setHotoReportDateTo] = useState('');
+  const [hotoReportDateRange, setHotoReportDateRange] = useState(() => getReportDateRange('today'));
   const [hotoReportShift, setHotoReportShift] = useState('all');
   const [hotoReportSearch, setHotoReportSearch] = useState('');
   const [hotoHistoryPage, setHotoHistoryPage] = useState(1);
@@ -607,6 +608,7 @@ export default function OperationsLiveWorkspace() {
     if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('hoto', 'view')) items.push({ id: 'hoto-report', label: 'Shift-wise HHD Deployment', icon: FileClock });
+    if (can('hoto', 'view')) items.push({ id: 'process-wise-hhd-report', label: 'Process-wise HHD Deployment', icon: Activity });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
     if (can('admin_users', 'view') || can('admin_users', 'create')) items.push({ id: 'users', label: 'Users & IDs', icon: UserRoundPlus });
     if (can('admin_roles', 'view')) items.push({ id: 'roles', label: 'Roles & permissions', icon: ShieldCheck });
@@ -623,8 +625,8 @@ export default function OperationsLiveWorkspace() {
   const holderBySerial = new Map(holderRows.map((row) => [String(row.device_serial || '').toUpperCase(), row]));
   const filteredHotoReportRows = hotoReportRows.filter((row) => {
     const date = String(row.shift_date || row.shift_business_date || '');
-    if (hotoReportDateFrom && date < hotoReportDateFrom) return false;
-    if (hotoReportDateTo && date > hotoReportDateTo) return false;
+    if (hotoReportDateRange.fromDate && date < hotoReportDateRange.fromDate) return false;
+    if (hotoReportDateRange.toDate && date > hotoReportDateRange.toDate) return false;
     if (hotoReportShift !== 'all' && String(row.shift_code || '').toUpperCase() !== hotoReportShift) return false;
     const q = [row.device_serial, row.to_holder_name, row.from_holder_name, row.to_holder_employee_id, row.from_holder_employee_id, row.transaction_type, row.shift_code].join(' ').toLowerCase();
     return q.includes(hotoReportSearch.toLowerCase());
@@ -688,7 +690,7 @@ export default function OperationsLiveWorkspace() {
     link.download = 'HHD_Shift_Wise_Deployment_' + site.replace(/[^a-z0-9_-]/gi, '_') + '_' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   };
-  useEffect(() => { setHotoHistoryPage(1); setHotoSummaryPage(1); }, [hotoReportDateFrom, hotoReportDateTo, hotoReportShift, hotoReportSearch]);
+  useEffect(() => { setHotoHistoryPage(1); setHotoSummaryPage(1); }, [hotoReportDateRange, hotoReportShift, hotoReportSearch]);
 
   const filteredHolderRows = holderRows.filter((d) => {
     const query = `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase();
@@ -1075,11 +1077,10 @@ export default function OperationsLiveWorkspace() {
       {page === 'hoto-report' && <div>
         <Panel title="Shift-wise HHD deployment report" subtitle="Historical HOTO transactions grouped by shift and GC/TL. Shift dates come from the recorded HOTO transaction; no shift is inferred from timestamps." action={<div className="ol-actions-inline"><Pill tone="info">{filteredHotoReportRows.length} transactions</Pill><Button tone="secondary" onClick={exportHotoDeploymentReport} disabled={!filteredHotoReportRows.length}><Download size={15}/> Export CSV</Button><Button tone="secondary" onClick={loadHotoDeploymentReport} disabled={hotoReportLoading}><RefreshCw size={15}/> {hotoReportLoading ? 'Loading…' : 'Refresh'}</Button></div>}>
           <div className="ol-holder-filters">
-            <Field label="Shift date from"><input type="date" value={hotoReportDateFrom} onChange={(e) => setHotoReportDateFrom(e.target.value)}/></Field>
-            <Field label="Shift date to"><input type="date" value={hotoReportDateTo} onChange={(e) => setHotoReportDateTo(e.target.value)}/></Field>
+            <ReportDateFilter value={hotoReportDateRange} onChange={setHotoReportDateRange}/>
             <Field label="Shift"><select value={hotoReportShift} onChange={(e) => setHotoReportShift(e.target.value)}><option value="all">All shifts</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></select></Field>
             <label className="ol-holder-search"><span>Search GC/TL / HHD / Employee ID</span><div className="ol-toolbar"><Search size={16}/><input value={hotoReportSearch} onChange={(e) => setHotoReportSearch(e.target.value)} placeholder="Search name, ID, serial or event"/></div></label>
-            <Button tone="secondary" onClick={() => { setHotoReportDateFrom(''); setHotoReportDateTo(''); setHotoReportShift('all'); setHotoReportSearch(''); }}>Clear filters</Button>
+            <Button tone="secondary" onClick={() => { setHotoReportDateRange(getReportDateRange('today')); setHotoReportShift('all'); setHotoReportSearch(''); }}>Clear filters</Button>
           </div>
           <div className="ol-metric-grid ol-hoto-kpi-grid">
             <Metric title="Total HHDs" value={totalOperationsHhds == null ? '—' : fmt(totalOperationsHhds)} note="Available with Operations" icon={Smartphone} tone="blue"/>
@@ -1113,6 +1114,8 @@ export default function OperationsLiveWorkspace() {
           </Panel>
         </Panel>
       </div>}
+
+      {page === 'process-wise-hhd-report' && can('hoto', 'view') && <ProcessWiseDeploymentReport site={site} />}
 
       {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological movement history plus current stock, verification and custody statuses." action={<Button tone="secondary" onClick={exportMovementLedger} disabled={busy}><Download size={15}/> Export full report</Button>}>
         <div className="ol-toolbar"><Search size={16}/><ScanInput value={search} onChange={setSearch} placeholder="Scan or search Serial / IMEI / event / reference"/><Button tone="secondary" onClick={async () => { const rows = await operationsApi.listDeviceMovements(site, search, 300); setMovementRows(Array.isArray(rows) ? rows : []); }} disabled={busy}>Search ledger</Button></div>
