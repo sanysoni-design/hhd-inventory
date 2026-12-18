@@ -36,7 +36,9 @@ function installHhdProcessSync() {
   ScriptApp.newTrigger('handleHhdProcessSheetEdit').forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger('syncHhdProcessMappings').timeBased().everyMinutes(30).create();
   PropertiesService.getScriptProperties().setProperty('HHD_SYNC_INSTALLATION_ID', ss.getId());
-  SpreadsheetApp.getUi().alert('HHD process sync installed. Edits to "' + HHD_SOURCE_TAB + '" sync automatically; full reconciliation runs every 30 minutes.');
+  const message = 'HHD process sync installed. Edits to "' + HHD_SOURCE_TAB + '" sync automatically; full reconciliation runs every 30 minutes.';
+  console.log(message);
+  return { success: true, message: message, spreadsheet_id: ss.getId() };
 }
 
 function handleHhdProcessSheetEdit(e) {
