@@ -10,7 +10,7 @@ const HHD_SOURCE_TAB = 'Tauru Departments';
 const HHD_SYNC_FUNCTION = '/functions/v1/hhd-sync-process-mappings';
 const HHD_REQUIRED_HEADERS = ['Valinor ID', 'Department', 'Name', 'Central Status'];
 
-function onOpen() {
+function addHhdProcessSyncMenu_() {
   SpreadsheetApp.getUi()
     .createMenu('HHD Process Sync')
     .addItem('Sync now', 'syncHhdProcessMappings')
@@ -28,10 +28,11 @@ function installHhdProcessSync() {
   const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('HR_SPREADSHEET_ID'));
   const triggers = ScriptApp.getProjectTriggers();
   triggers.forEach(t => {
-    if (['handleHhdProcessSheetEdit', 'syncHhdProcessMappings'].includes(t.getHandlerFunction())) {
+    if (['handleHhdProcessSheetEdit', 'syncHhdProcessMappings', 'addHhdProcessSyncMenu_'].includes(t.getHandlerFunction())) {
       ScriptApp.deleteTrigger(t);
     }
   });
+  ScriptApp.newTrigger('addHhdProcessSyncMenu_').forSpreadsheet(ss).onOpen().create();
   ScriptApp.newTrigger('handleHhdProcessSheetEdit').forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger('syncHhdProcessMappings').timeBased().everyMinutes(30).create();
   PropertiesService.getScriptProperties().setProperty('HHD_SYNC_INSTALLATION_ID', ss.getId());
