@@ -13,7 +13,7 @@ const nowKolkataInput = () => new Intl.DateTimeFormat('sv-SE', {
 }).format(new Date()).replace(' ', 'T');
 const normalizeTime = (value) => {
   if (!value) return '';
-  const match = String(value).trim().match(/^([01]\\d|2[0-3]):([0-5]\\d)(?::[0-5]\\d(?:\\.\\d+)?)?$/);
+  const match = String(value).trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/);
   return match ? `${match[1]}:${match[2]}` : '';
 };
 const normalizeShift = (shift) => ({
@@ -68,12 +68,15 @@ export default function ShiftAdminWorkspace({ site, onSaved }) {
         throw new Error('Configure Shift A, B and C exactly once.');
       }
       for (const s of shifts) {
-        const start = normalizeTime(s.start);\n        const end = normalizeTime(s.end);\n        if (!start || !end || start === end) {
+        const start = normalizeTime(s.start);
+        const end = normalizeTime(s.end);
+        if (!start || !end || start === end) {
           throw new Error(`Shift ${s.code} requires valid, non-identical start and end times.`);
         }
       }
       const effectiveAt = `${effectiveFrom}:00+05:30`;
-      const payload = shifts.map(normalizeShift);\n      const result = await operationsApi.saveSiteShiftSchedule(site, effectiveAt, payload);
+      const payload = shifts.map(normalizeShift);
+      const result = await operationsApi.saveSiteShiftSchedule(site, effectiveAt, payload);
       setNotice(`Schedule version ${result.version} saved. Overlap: ${result.overlap_minutes} minute(s); gaps: ${result.gap_minutes} minute(s).`);
       await refresh();
       if (onSaved) await onSaved();
