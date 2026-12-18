@@ -14,6 +14,7 @@ import HotoWizard from './HotoWizard.jsx';
 import CustodyWorkspace from './CustodyWorkspace.jsx';
 import ShiftAdminWorkspace from './ShiftAdminWorkspace.jsx';
 import StockControlWorkspace from './StockControlWorkspace.jsx';
+import ProcessWiseDeploymentReport from './ProcessWiseDeploymentReport.jsx';
 
 const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
@@ -607,6 +608,7 @@ export default function OperationsLiveWorkspace() {
     if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('hoto', 'view')) items.push({ id: 'hoto-report', label: 'Shift-wise HHD Deployment', icon: FileClock });
+    if (can('hoto', 'view')) items.push({ id: 'process-wise-hhd-report', label: 'Process-wise HHD Deployment', icon: Activity });
     if (can('admin_employees', 'view')) items.push({ id: 'employees', label: 'On-roll employees', icon: Users });
     if (can('admin_users', 'view') || can('admin_users', 'create')) items.push({ id: 'users', label: 'Users & IDs', icon: UserRoundPlus });
     if (can('admin_roles', 'view')) items.push({ id: 'roles', label: 'Roles & permissions', icon: ShieldCheck });
@@ -1113,6 +1115,8 @@ export default function OperationsLiveWorkspace() {
           </Panel>
         </Panel>
       </div>}
+
+      {page === 'process-wise-hhd-report' && can('hoto', 'view') && <ProcessWiseDeploymentReport site={site} />}
 
       {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological movement history plus current stock, verification and custody statuses." action={<Button tone="secondary" onClick={exportMovementLedger} disabled={busy}><Download size={15}/> Export full report</Button>}>
         <div className="ol-toolbar"><Search size={16}/><ScanInput value={search} onChange={setSearch} placeholder="Scan or search Serial / IMEI / event / reference"/><Button tone="secondary" onClick={async () => { const rows = await operationsApi.listDeviceMovements(site, search, 300); setMovementRows(Array.isArray(rows) ? rows : []); }} disabled={busy}>Search ledger</Button></div>
