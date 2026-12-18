@@ -3,14 +3,11 @@
  * Bound to the source Google Sheet. Reads ONLY "Tauru Departments".
  * Installable edit trigger + 30-minute full reconciliation.
  *
- * Script Properties required:
- * HHD_SUPABASE_URL = https://taksjvnibcrqiyyplwwb.supabase.co
- * HHD_SUPABASE_ANON_KEY = Supabase legacy anon key (or supported publishable key)
- * HHD_PROCESS_SYNC_TOKEN = one-time sync token supplied by the HHD administrator
+ * Reuses existing HR master Script Properties: SUPABASE_URL, HR_SPREADSHEET_ID, HR_SYNC_SECRET_KEY.
  */
 
 const HHD_SOURCE_TAB = 'Tauru Departments';
-const HHD_SYNC_RPC = '/rest/v1/rpc/hhd_sync_process_mappings';
+const HHD_SYNC_FUNCTION = '/functions/v1/hhd-sync-process-mappings';
 const HHD_REQUIRED_HEADERS = ['Valinor ID', 'Department', 'Name', 'Central Status'];
 
 function onOpen() {
@@ -28,7 +25,7 @@ function onOpen() {
  */
 function installHhdProcessSync() {
   validateHhdScriptProperties_();
-  const ss = SpreadsheetApp.getActive();
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('HR_SPREADSHEET_ID'));
   const triggers = ScriptApp.getProjectTriggers();
   triggers.forEach(t => {
     if (['handleHhdProcessSheetEdit', 'syncHhdProcessMappings'].includes(t.getHandlerFunction())) {
@@ -57,7 +54,7 @@ function syncHhdProcessMappings() {
   if (!lock.tryLock(20000)) return;
   try {
     const props = validateHhdScriptProperties_();
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = SpreadsheetApp.openById(props.spreadsheetId);
     const sheet = ss.getSheetByName(HHD_SOURCE_TAB);
     if (!sheet) throw new Error('Required source tab not found: ' + HHD_SOURCE_TAB);
 
@@ -97,14 +94,13 @@ function syncHhdProcessMappings() {
     if (!rows.length) throw new Error('No valid mapping rows found.');
     if (rows.length > 2000) throw new Error('Unexpected mapping count: ' + rows.length);
 
-    const response = UrlFetchApp.fetch(props.url + HHD_SYNC_RPC, {
+    const response = UrlFetchApp.fetch(props.url + HHD_SYNC_FUNCTION, {
       method: 'post',
       contentType: 'application/json',
       headers: {
-        apikey: props.anonKey,
-        Authorization: 'Bearer ' + props.anonKey
+        apikey: props.syncKey
       },
-      payload: JSON.stringify({ p_token: props.token, p_rows: rows }),
+      payload: JSON.stringify({ rows: rows }),
       muteHttpExceptions: true
     });
     const status = response.getResponseCode();
@@ -144,11 +140,11 @@ function showHhdProcessSyncStatus() {
 
 function validateHhdScriptProperties_() {
   const p = PropertiesService.getScriptProperties();
-  const url = (p.getProperty('HHD_SUPABASE_URL') || '').replace(/\/$/, '');
-  const anonKey = p.getProperty('HHD_SUPABASE_ANON_KEY') || '';
-  const token = p.getProperty('HHD_PROCESS_SYNC_TOKEN') || '';
-  if (!url || !anonKey || token.length < 24) {
-    throw new Error('Set HHD_SUPABASE_URL, HHD_SUPABASE_ANON_KEY and HHD_PROCESS_SYNC_TOKEN in Apps Script > Project Settings > Script Properties.');
+  const url = (p.getProperty('SUPABASE_URL') || '').replace(/\/$/, '');
+  const syncKey = p.getProperty('HR_SYNC_SECRET_KEY') || '';
+  const spreadsheetId = p.getProperty('HR_SPREADSHEET_ID') || '';
+  if (!url || !syncKey || !spreadsheetId) {
+    throw new Error('Existing HR master properties are incomplete: SUPABASE_URL, HR_SYNC_SECRET_KEY and HR_SPREADSHEET_ID are required.');
   }
-  return { url, anonKey, token };
+  return { url, syncKey, spreadsheetId };
 }
