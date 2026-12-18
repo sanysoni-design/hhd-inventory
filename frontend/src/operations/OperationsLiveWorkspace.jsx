@@ -632,9 +632,16 @@ export default function OperationsLiveWorkspace() {
     return q.includes(hotoReportSearch.toLowerCase());
   });
   const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
-  const handedOverHhdCount = filteredHotoReportRows.filter((row) => !isHotoTakeover(row)).length;
-  const takenOverHhdCount = filteredHotoReportRows.filter(isHotoTakeover).length;
-  const pendingHhdCount = handedOverHhdCount - takenOverHhdCount;
+  const handedOverHhdSerials = new Set(filteredHotoReportRows
+    .filter((row) => !isHotoTakeover(row))
+    .map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean));
+  const takenOverHhdSerials = new Set(filteredHotoReportRows
+    .filter(isHotoTakeover)
+    .map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean));
+  const pendingHhdSerials = new Set([...handedOverHhdSerials].filter((serial) => !takenOverHhdSerials.has(serial)));
+  const handedOverHhdCount = handedOverHhdSerials.size;
+  const takenOverHhdCount = takenOverHhdSerials.size;
+  const pendingHhdCount = pendingHhdSerials.size;
   const totalOperationsHhds = can('inventory', 'view')
     ? new Set(holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations').map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean)).size
     : null;
@@ -1084,9 +1091,9 @@ export default function OperationsLiveWorkspace() {
           </div>
           <div className="ol-metric-grid ol-hoto-kpi-grid">
             <Metric title="Total HHDs" value={totalOperationsHhds == null ? '—' : fmt(totalOperationsHhds)} note="Available with Operations" icon={Smartphone} tone="blue"/>
-            <Metric title="Handed Over HHDs" value={fmt(handedOverHhdCount)} note="Handover events in selected filters" icon={ArrowLeftRight} tone="violet"/>
-            <Metric title="Taken Over HHDs" value={fmt(takenOverHhdCount)} note="Takeover / return events in selected filters" icon={CheckCircle2} tone="amber"/>
-            <Metric title="Pending HHDs" value={fmt(pendingHhdCount)} note="Handovers minus takeovers" icon={Clock3} tone="blue"/>
+            <Metric title="Unique HHDs Handed Over" value={fmt(handedOverHhdCount)} note="Distinct device serials handed over in selected filters" icon={ArrowLeftRight} tone="violet"/>
+            <Metric title="Unique HHDs Taken Over" value={fmt(takenOverHhdCount)} note="Distinct device serials taken over / returned in selected filters" icon={CheckCircle2} tone="amber"/>
+            <Metric title="Unique Pending HHDs" value={fmt(pendingHhdCount)} note="Distinct handed-over devices without a takeover in selected filters" icon={Clock3} tone="blue"/>
           </div>
           <div className="ol-hoto-transaction-summary">
             <strong>Transaction Summary</strong>
