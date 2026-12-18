@@ -636,7 +636,7 @@ export default function OperationsLiveWorkspace() {
   const takenOverHhdCount = filteredHotoReportRows.filter(isHotoTakeover).length;
   const pendingHhdCount = handedOverHhdCount - takenOverHhdCount;
   const totalOperationsHhds = can('inventory', 'view')
-    ? new Set(holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations').map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean)).size
+    ? holderRows.filter((row) => String(row.owner_department || '').toLowerCase() === 'operations' && String(row.stock_state || '').toLowerCase() === 'available').length
     : null;
   const uniqueGcTlHolders = new Set(filteredHotoReportRows.map((row) => {
     const takeover = isHotoTakeover(row);
@@ -828,7 +828,7 @@ export default function OperationsLiveWorkspace() {
         <div className="ol-metric-grid">
           <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working; subject to STO / Asset Manager custody validation" icon={Boxes} tone="blue"/>
           <Metric title="GC / TL deployed HHDs" value={fmt(summary.assigned)} note="Physical devices currently held on shift" icon={Smartphone} tone="violet"/>
-          <Metric title="Damaged / quarantine / maintenance" value={fmt(summary.quarantined)} note="Damaged unassigned, quarantined or under maintenance" icon={Wrench} tone="amber"/>
+          <Metric title="Quarantined / maintenance" value={fmt(summary.quarantined)} note="Not eligible for collection" icon={Wrench} tone="amber"/>
           <Metric title="Lost devices" value={fmt(summary.lost)} note="Removed from available stock" icon={AlertTriangle} tone="red"/>
         </div>
         <Panel title="Current HHD holder register" subtitle="Live device-level custody. GC/TL names are visible to users with site inventory-view permission, without exposing HOTO history." action={<div className="ol-actions-inline"><Pill tone="info">{filteredHolderRows.length} devices</Pill><Button tone="secondary" onClick={exportHolderRegister} disabled={!filteredHolderRows.length}><Download size={15}/> Export CSV</Button></div>}>
