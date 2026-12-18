@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Download, RefreshCw, Search, Users, Smartphone, ArrowLeftRight } from 'lucide-react';
 import { operationsApi } from './operationsApi.js';
+import ReportDateFilter, { getReportDateRange } from './ReportDateFilter.jsx';
 
 const fmt = (v) => new Intl.NumberFormat('en-IN').format(Number(v) || 0);
 const label = (v) => String(v || '—').replaceAll('_',' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -17,8 +18,7 @@ export default function ProcessWiseDeploymentReport({ site }) {
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState('');
   const [tab,setTab] = useState('overview');
-  const [fromDate,setFromDate] = useState('');
-  const [toDate,setToDate] = useState('');
+  const [dateRange,setDateRange] = useState(() => getReportDateRange('today'));
   const [shift,setShift] = useState('all');
   const [department,setDepartment] = useState('all');
   const [search,setSearch] = useState('');
@@ -28,13 +28,13 @@ export default function ProcessWiseDeploymentReport({ site }) {
     setLoading(true); setError('');
     try {
       const result = await operationsApi.getProcessWiseHhdDeployment(site,{
-        fromDate,toDate,shift:shift === 'all' ? null : shift,
+        fromDate:dateRange.fromDate,toDate:dateRange.toDate,shift:shift === 'all' ? null : shift,
         department:department === 'all' ? null : department,search
       });
       setReport(result || null);
     } catch(e) { setError(e.message || 'Process-wise report could not be loaded.'); }
     finally { setLoading(false); }
-  },[site,fromDate,toDate,shift,department,search]);
+  },[site,dateRange,shift,department,search]);
 
   useEffect(() => { load(); },[load]);
   const overview = report?.summary || {};
@@ -64,8 +64,7 @@ export default function ProcessWiseDeploymentReport({ site }) {
         </div>
       </header>
       <div className="ol-holder-filters">
-        <label className="ol-field"><span>Business date from</span><input type="date" value={fromDate} onChange={e=>setFromDate(e.target.value)}/></label>
-        <label className="ol-field"><span>Business date to</span><input type="date" value={toDate} onChange={e=>setToDate(e.target.value)}/></label>
+        <ReportDateFilter value={dateRange} onChange={setDateRange}/>
         <label className="ol-field"><span>Shift</span><select value={shift} onChange={e=>setShift(e.target.value)}><option value="all">All shifts</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></select></label>
         <label className="ol-field"><span>Process</span><select value={department} onChange={e=>setDepartment(e.target.value)}><option value="all">All processes</option>{departments.map(d=><option key={d} value={d}>{d}</option>)}</select></label>
         <label className="ol-field"><span>GC/TL name or Valinor ID</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search holder / Valinor ID"/></label>
