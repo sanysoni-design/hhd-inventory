@@ -445,6 +445,11 @@ export const operationsApi = {
     p_notes: row.notes || null,
   }),
   listHotoTransactions: (siteCode, limit = 100) => rpc('hhd_list_hoto_transactions', { p_site_code: siteCode, p_limit: limit }),
+  getProcessWiseHhdDeployment: (siteCode, filters = {}) => rpc('hhd_process_wise_deployment_report', {
+    p_site_code: siteCode, p_from_date: filters.fromDate || null, p_to_date: filters.toDate || null,
+    p_shift_code: filters.shift || null, p_department: filters.department || null,
+    p_search: filters.search || null,
+  }),
   reconcileOpeningPositions: (rows, reason) => rpc('hhd_admin_reconcile_device_positions', { p_rows: rows, p_reason: reason }),
   reconcileOpeningPosition: (row) => rpc('hhd_admin_reconcile_device_position', {
     p_device_serial: row.device_serial,
