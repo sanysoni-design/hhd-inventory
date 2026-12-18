@@ -145,8 +145,7 @@ export default function OperationsLiveWorkspace() {
   const [hotoSummaryPage, setHotoSummaryPage] = useState(1);
   const [holderRows, setHolderRows] = useState([]);
   const [holderRegisterSite, setHolderRegisterSite] = useState('');
-  const [holderDateFrom, setHolderDateFrom] = useState('');
-  const [holderDateTo, setHolderDateTo] = useState('');
+  const [holderDateRange, setHolderDateRange] = useState(() => getReportDateRange('today'));
   const [holderTypeFilter, setHolderTypeFilter] = useState('all');
   const [stoRows, setStoRows] = useState([]);
   const [stoScans, setStoScans] = useState([]);
@@ -704,9 +703,11 @@ export default function OperationsLiveWorkspace() {
     if (!query.includes(search.toLowerCase())) return false;
     const holder = d.current_gc_tl_name ? 'gc_tl' : String(d.current_holder_type || '').toLowerCase().includes('asset') || ['site_it', 'it'].includes(String(d.owner_department || '').toLowerCase()) ? 'asset_manager' : String(d.owner_department || '').toLowerCase() === 'operations' ? 'operations' : 'other';
     if (holderTypeFilter !== 'all' && holder !== holderTypeFilter) return false;
-    const hotoDate = d.last_hoto_at ? new Date(d.last_hoto_at) : null;
-    if (holderDateFrom && (!hotoDate || hotoDate < new Date(`${holderDateFrom}T00:00:00`))) return false;
-    if (holderDateTo && (!hotoDate || hotoDate > new Date(`${holderDateTo}T23:59:59.999`))) return false;
+    const hotoDate = d.last_hoto_at
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d.last_hoto_at))
+      : '';
+    if (holderDateRange.fromDate && (!hotoDate || hotoDate < holderDateRange.fromDate)) return false;
+    if (holderDateRange.toDate && (!hotoDate || hotoDate > holderDateRange.toDate)) return false;
     return true;
   });
   const exportHolderRegister = () => {
@@ -843,11 +844,10 @@ export default function OperationsLiveWorkspace() {
             <label className="ol-holder-search"><span>Search</span><div className="ol-toolbar"><Search size={16}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search IMEI, serial, GC name or employee ID"/></div></label>
             <Field label="Site"><select value={holderRegisterSite || site} onChange={async (e) => { const nextSite = e.target.value; setHolderRegisterSite(nextSite); try { setBusy(true); const rows = await operationsApi.getOverviewCurrentHolders(nextSite); setHolderRows(Array.isArray(rows) ? rows : []); } catch (err) { flash(err.message || 'Unable to load holder register for this site.', 'error'); } finally { setBusy(false); } }}><option value="">Select site</option>{(isAdmin ? siteOptions : roleAssignments.filter((r) => r.site_code !== '*').map((r) => r.site_code).filter((v, i, a) => a.indexOf(v) === i)).map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
             <Field label="Current holder"><select value={holderTypeFilter} onChange={(e) => setHolderTypeFilter(e.target.value)}><option value="all">All holders</option><option value="gc_tl">With GC / TL</option><option value="operations">Operations</option><option value="asset_manager">Asset Manager / Site IT</option><option value="other">Other / in transit</option></select></Field>
-            <Field label="Last HOTO from"><input type="date" value={holderDateFrom} onChange={(e) => setHolderDateFrom(e.target.value)}/></Field>
-            <Field label="Last HOTO to"><input type="date" value={holderDateTo} onChange={(e) => setHolderDateTo(e.target.value)}/></Field>
-            <Button tone="secondary" onClick={() => { setHolderDateFrom(''); setHolderDateTo(''); setHolderTypeFilter('all'); setSearch(''); }}>Clear filters</Button>
+            <ReportDateFilter value={holderDateRange} onChange={setHolderDateRange}/>
+            <Button tone="secondary" onClick={() => { setHolderDateRange(getReportDateRange('today')); setHolderTypeFilter('all'); setSearch(''); }}>Clear filters</Button>
           </div>
-          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{filteredHolderRows.map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!filteredHolderRows.length && <tr><td colSpan="9"><Empty title="No matching device positions" detail="Adjust the date, holder, site or search filters."/></td></tr>}</tbody></table></div>
+          <div className="ol-simple-table"><table><thead><tr><th>Asset serial</th><th>IMEI</th><th>Site</th><th>Stock state</th><th>Current holder</th><th>GC / TL name</th><th>GC / TL employee ID</th><th>Last HOTO</th><th>Condition</th></tr></thead><tbody>{filteredHolderRows.map((d) => <tr key={d.device_serial}><td className="ol-mono">{d.device_serial}</td><td className="ol-mono">{d.imei_number || '—'}</td><td>{d.site_code}</td><td>{human(d.stock_state || d.owner_department)}</td><td>{d.current_gc_tl_name ? 'With GC / TL' : human(d.current_holder_type || d.owner_department || d.stock_state)}</td><td>{d.current_gc_tl_name || '—'}</td><td>{d.current_gc_tl_employee_id || '—'}</td><td>{when(d.last_hoto_at)}</td><td>{human(d.physical_condition)} / {human(d.functional_condition)}</td></tr>)}{!filteredHolderRows.length && <tr><td colSpan="9"><Empty title="No matching device positions" detail="Adjust the reporting period, holder, site or search filters."/></td></tr>}</tbody></table></div>
         </Panel>
         <div className="ol-two-col">
           <Panel title="Shift custody control" subtitle="Deploy eligible Operations HHDs through Custodian shift sessions and verified HOTO.">
