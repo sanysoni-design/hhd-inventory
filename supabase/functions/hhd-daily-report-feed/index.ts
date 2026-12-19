@@ -55,12 +55,22 @@ Deno.serve(async (req: Request) => {
       fetchRows(baseUrl, serviceKey, "hoto_transactions", { select: "*", site_code: "eq." + SITE_CODE, order: "performed_at.asc" }),
     ]);
 
-    // Reconcile assignment lifecycles from the actual HOTO event chain, as of the
-    // exclusive start of the next IST business date. Do not infer historical state
-    // from the assignment row's current status/returned_at: those may reflect events
-    // that happened after this report's cutoff.
-    const cutoffAt = nextDate + "T00:00:00+05:30";
-    const cutoffMs = Date.parse(cutoffAt);
+    // Reconcile by operational business date, not calendar midnight.
+    // Shift C may finish after midnight (and HOTO may be completed after the
+    // scheduled shift end), while still belonging to the prior business date.
+    // A HOTO event is eligible for this report when its shift_business_date
+    // (legacy fallback: shift_date) is on or before the requested business date.
+    // This preserves historical reports: events assigned to a later business
+    // date cannot close a lifecycle in an earlier report.
+    const cutoffAt = "end_of_business_date:" + businessDate;
+    const eventBusinessDate = (tx: any): string | null => {
+      const value = tx.shift_business_date ?? tx.shift_date ?? null;
+      return value ? String(value).slice(0, 10) : null;
+    };
+    const isInReportWindow = (tx: any): boolean => {
+      const date = eventBusinessDate(tx);
+      return !!date && date <= businessDate;
+    };
     const assignmentById = new Map<string, any>(
       assignments.map((assignment: any) => [String(assignment.id), assignment]),
     );
@@ -68,7 +78,7 @@ Deno.serve(async (req: Request) => {
     for (const tx of hotoHistory) {
       if (tx.transaction_type !== "takeover" || !tx.primary_assignment_id) continue;
       const eventAt = Date.parse(tx.performed_at);
-      if (!Number.isFinite(eventAt) || eventAt >= cutoffMs) continue;
+      if (!Number.isFinite(eventAt) || !isInReportWindow(tx)) continue;
       const key = String(tx.primary_assignment_id);
       const list = takeoversByAssignment.get(key) ?? [];
       list.push(tx);
@@ -78,7 +88,7 @@ Deno.serve(async (req: Request) => {
       .filter((tx: any) => {
         const eventAt = Date.parse(tx.performed_at);
         return tx.transaction_type === "handover" && !!tx.primary_assignment_id &&
-          Number.isFinite(eventAt) && eventAt < cutoffMs;
+          Number.isFinite(eventAt) && isInReportWindow(tx);
       })
       .map((handover: any) => {
         const openedAtMs = Date.parse(handover.performed_at);
@@ -151,7 +161,7 @@ Deno.serve(async (req: Request) => {
       open_assignment_lifecycles: openAssignmentLifecycles,
       assignment_rollover: {
         cutoff_at: cutoffAt,
-        cutoff_timezone: "Asia/Kolkata",
+        cutoff_timezone: "operational business date (shift_business_date; legacy fallback shift_date)",
         opened_lifecycles: assignmentLifecycles.length,
         closed_lifecycles: closedAssignmentLifecycles.length,
         open_lifecycles: openAssignmentLifecycles.length,
