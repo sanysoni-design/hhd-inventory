@@ -297,8 +297,7 @@ export default function OperationsLiveWorkspace() {
     if (!context || !site || !can('inventory', 'condition_history')) return;
     setConditionLoading(true);
     const now = new Date();
-    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);    const days = Math.max(7, Number(conditionRange) || 56);
-    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
+    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);    const days = Math.max(7, Number(conditionRange) || 56);    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
     try {
       const result = await operationsApi.getDeviceConditionDashboard(site, fromDate, toDate, conditionSearch, 500);
       setConditionDashboard(result || null);
@@ -597,8 +596,7 @@ export default function OperationsLiveWorkspace() {
     } catch (e2) { flash(e2.message || 'STO receipt failed.', 'error'); }
   };
   const nav = useMemo(() => {    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
-    if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
-    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
+    if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
     if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
@@ -619,13 +617,21 @@ export default function OperationsLiveWorkspace() {
   const maxWeeklyChanges = Math.max(1, ...((conditionDashboard?.weekly || []).map((w) => Number(w.total_changes) || 0)));
   const holderBySerial = new Map(holderRows.map((row) => [String(row.device_serial || '').toUpperCase(), row]));
   const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
-  // Valinor ID is recorded on the handover. Reuse that value for its matching takeover row.
+  // HR Master is already loaded for HOTO users; use it as the authoritative Valinor fallback.
+  const normalizeEmployeeId = (value) => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const valinorByEmployeeId = new Map(offrollWorkers
+    .filter((worker) => worker.employee_id && worker.valinor_id)
+    .map((worker) => [normalizeEmployeeId(worker.employee_id), String(worker.valinor_id).trim()]));
   const handoverValinorByAssignment = new Map(hotoReportRows
     .filter((row) => !isHotoTakeover(row) && row.primary_assignment_id && row.to_holder_valinor_id)
-    .map((row) => [String(row.primary_assignment_id), row.to_holder_valinor_id]));
-  const gcValinorIdForRow = (row) => isHotoTakeover(row)
-    ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.to_holder_valinor_id || '')
-    : (row.to_holder_valinor_id || '');
+    .map((row) => [String(row.primary_assignment_id), String(row.to_holder_valinor_id).trim()]));
+  const gcEmployeeIdForRow = (row) => isHotoTakeover(row) ? row.from_holder_employee_id : row.to_holder_employee_id;
+  const gcValinorIdForRow = (row) => {
+    const transactionValinor = isHotoTakeover(row)
+      ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.to_holder_valinor_id)
+      : row.to_holder_valinor_id;
+    return String(transactionValinor || valinorByEmployeeId.get(normalizeEmployeeId(gcEmployeeIdForRow(row))) || '').trim();
+  };
   const filteredHotoReportRows = hotoReportRows.filter((row) => {
     const date = String(row.shift_date || row.shift_business_date || '');
     if (hotoReportDateRange.fromDate && date < hotoReportDateRange.fromDate) return false;
@@ -898,7 +904,6 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-form-actions"><Button type="submit">Save employee master</Button></div>        </form>}
         <div className="ol-simple-table"><table><thead><tr><th>Employee ID</th><th>Name</th><th>Designation</th><th>Process</th><th>Site</th><th>Status</th><th>Login linked</th></tr></thead><tbody>{employees.map((e) => <tr key={e.employee_id}><td className="ol-mono">{e.employee_id}</td><td>{e.employee_name}</td><td>{e.designation}</td><td>{e.process || '—'}</td><td>{e.site_code}</td><td><Pill tone={e.employment_status === 'active' ? 'success' : 'warning'}>{human(e.employment_status)}</Pill></td><td>{e.linked_user_id ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!employees.length && <Empty title="No employee records" detail="Add or provision an on-roll employee account before enabling Custodian access."/>}</div>
       </Panel>}
-
       {page === 'users' && (can('admin_users', 'view') || can('admin_users', 'create') || can('admin_users', 'update')) && <>
         {can('admin_users', 'create') && <Panel title="Create application login ID" subtitle="Only on-roll application users receive individual logins. TL/GC are not provisioned here.">
           <form className="ol-form-grid" onSubmit={createUser}>
