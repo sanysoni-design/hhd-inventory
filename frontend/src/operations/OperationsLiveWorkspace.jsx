@@ -297,8 +297,7 @@ export default function OperationsLiveWorkspace() {
     if (!context || !site || !can('inventory', 'condition_history')) return;
     setConditionLoading(true);
     const now = new Date();
-    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);    const days = Math.max(7, Number(conditionRange) || 56);    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
-    try {
+    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);    const days = Math.max(7, Number(conditionRange) || 56);    const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));    try {
       const result = await operationsApi.getDeviceConditionDashboard(site, fromDate, toDate, conditionSearch, 500);
       setConditionDashboard(result || null);
     } catch (e) {
@@ -597,8 +596,7 @@ export default function OperationsLiveWorkspace() {
   };
   const nav = useMemo(() => {    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });    if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
-    if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
-    if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
+    if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });    if (can('shift_management', 'manage')) items.push({ id: 'shift-admin', label: 'Site Shift Management', icon: Clock3 });
     if (can('hoto', 'view') || can('hoto', 'create')) items.push({ id: 'hoto', label: 'Shift HOTO', icon: ArrowLeftRight });
     if (can('hoto', 'view')) items.push({ id: 'hoto-report', label: 'Shift-wise HHD Deployment', icon: FileClock });
     if (can('hoto', 'view')) items.push({ id: 'process-wise-hhd-report', label: 'Process-wise HHD Deployment', icon: Activity });
@@ -685,14 +683,35 @@ export default function OperationsLiveWorkspace() {
   const pagedHotoHistoryRows = filteredHotoReportRows.slice((hotoHistoryPage - 1) * hotoPageSize, hotoHistoryPage * hotoPageSize);
   const pagedHotoSummaryRows = hotoSummaryRows.slice((hotoSummaryPage - 1) * hotoPageSize, hotoSummaryPage * hotoPageSize);
   const pageRange = (pageNumber, total, pageCount) => total ? `Showing ${(pageNumber - 1) * hotoPageSize + 1}–${Math.min(pageNumber * hotoPageSize, total)} of ${total} records · Page ${pageNumber} of ${pageCount}` : 'Showing 0 records · Page 1 of 1';
-  const exportHotoDeploymentReport = () => {
+  const exportHotoDeploymentReport = async () => {
+    // Reuse the same process-wise report mapping that already supplies Valinor IDs in its export.
+    let processValinorByEmployeeId = new Map();
+    try {
+      const processReport = await operationsApi.getProcessWiseHhdDeployment(site, {
+        fromDate: hotoReportDateRange.fromDate,
+        toDate: hotoReportDateRange.toDate,
+        shift: hotoReportShift === 'all' ? null : hotoReportShift,
+      });
+      processValinorByEmployeeId = new Map((processReport?.transactions || [])
+        .filter((row) => row.holder_employee_id && row.valinor_id)
+        .map((row) => [normalizeEmployeeId(row.holder_employee_id), String(row.valinor_id).trim()]));
+    } catch (e) {
+      // HR Master fallback below remains available if the process-wise lookup is unavailable.
+    }
+    const exportValinorId = (row) => {
+      const employeeId = gcEmployeeIdForRow(row);
+      return gcValinorIdForRow(row)
+        || processValinorByEmployeeId.get(normalizeEmployeeId(employeeId))
+        || valinorByEmployeeId.get(normalizeEmployeeId(employeeId))
+        || '';
+    };
     const columns = [
       ['Shift Date', (r) => r.shift_date || r.shift_business_date], ['Shift', (r) => r.shift_code],
       ['Transaction Type', (r) => r.transaction_type], ['HHD Serial', (r) => r.device_serial],
       ['IMEI', (r) => holderBySerial.get(String(r.device_serial || '').toUpperCase())?.imei_number],
       ['GC / TL Name', (r) => String(r.transaction_type || '').toLowerCase().includes('takeover') ? r.from_holder_name : r.to_holder_name],
       ['GC / TL Employee ID', (r) => isHotoTakeover(r) ? r.from_holder_employee_id : r.to_holder_employee_id],
-      ['GC / TL Valinor ID', (r) => gcValinorIdForRow(r)],
+      ['GC / TL Valinor ID', (r) => exportValinorId(r)],
       ['From Holder', (r) => r.from_holder_name || r.from_holder_employee_id || r.from_holder_type],
       ['To Holder', (r) => r.to_holder_name || r.to_holder_employee_id || r.to_holder_type],
       ['Performed At', (r) => r.performed_at], ['Validation Source', (r) => r.worker_validation_source],
@@ -897,8 +916,7 @@ export default function OperationsLiveWorkspace() {
         {can('admin_employees', 'create') && <form className="ol-form-grid ol-form-compact" onSubmit={createEmployee}>
           <Field label="Employee ID"><input value={employeeForm.employee_id} onChange={(e) => setEmployeeForm({ ...employeeForm, employee_id: e.target.value.toUpperCase() })} required/></Field>
           <Field label="Employee name"><input value={employeeForm.employee_name} onChange={(e) => setEmployeeForm({ ...employeeForm, employee_name: e.target.value })} required/></Field>
-          <Field label="Site"><select value={employeeForm.site_code || site} onChange={(e) => setEmployeeForm({ ...employeeForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
-          <Field label="Designation"><select value={employeeForm.designation} onChange={(e) => setEmployeeForm({ ...employeeForm, designation: e.target.value })}><option>Lead</option><option>Sr. Lead</option><option>AM</option><option>Asset Manager</option><option>Site Lead</option></select></Field>
+          <Field label="Site"><select value={employeeForm.site_code || site} onChange={(e) => setEmployeeForm({ ...employeeForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>          <Field label="Designation"><select value={employeeForm.designation} onChange={(e) => setEmployeeForm({ ...employeeForm, designation: e.target.value })}><option>Lead</option><option>Sr. Lead</option><option>AM</option><option>Asset Manager</option><option>Site Lead</option></select></Field>
           <Field label="Process"><input value={employeeForm.process} onChange={(e) => setEmployeeForm({ ...employeeForm, process: e.target.value })}/></Field>
           <Field label="Work email"><input type="email" value={employeeForm.email} onChange={(e) => setEmployeeForm({ ...employeeForm, email: e.target.value })}/></Field>
           <div className="ol-form-actions"><Button type="submit">Save employee master</Button></div>        </form>}
