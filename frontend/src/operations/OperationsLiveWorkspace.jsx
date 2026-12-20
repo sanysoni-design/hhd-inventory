@@ -297,8 +297,7 @@ export default function OperationsLiveWorkspace() {
     if (!context || !site || !can('inventory', 'condition_history')) return;
     setConditionLoading(true);
     const now = new Date();
-    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);
-    const days = Math.max(7, Number(conditionRange) || 56);
+    const localDate = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);    const toDate = localDate(now);    const days = Math.max(7, Number(conditionRange) || 56);
     const fromDate = localDate(new Date(now.getTime() - (days - 1) * 86400000));
     try {
       const result = await operationsApi.getDeviceConditionDashboard(site, fromDate, toDate, conditionSearch, 500);
@@ -597,8 +596,7 @@ export default function OperationsLiveWorkspace() {
       await loadSiteData(site);
     } catch (e2) { flash(e2.message || 'STO receipt failed.', 'error'); }
   };
-  const nav = useMemo(() => {
-    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
+  const nav = useMemo(() => {    const items = [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'account', label: 'Account & Password', icon: LockKeyhole }];
     if (can('inventory', 'view')) items.push({ id: 'inventory', label: 'Inventory', icon: Boxes });
     if (can('employee_collection', 'view') || can('employee_collection', 'scan_assign') || can('hoto', 'acknowledge') || can('hoto', 'create') || can('inventory', 'repair')) items.push({ id: 'custody', label: 'Shift Custody & Verification', icon: ScanLine });
     if (can('inventory', 'condition_history')) items.push({ id: 'condition-dashboard', label: 'Condition dashboard', icon: Activity });
@@ -620,14 +618,6 @@ export default function OperationsLiveWorkspace() {
 
   const maxWeeklyChanges = Math.max(1, ...((conditionDashboard?.weekly || []).map((w) => Number(w.total_changes) || 0)));
   const holderBySerial = new Map(holderRows.map((row) => [String(row.device_serial || '').toUpperCase(), row]));
-  const filteredHotoReportRows = hotoReportRows.filter((row) => {
-    const date = String(row.shift_date || row.shift_business_date || '');
-    if (hotoReportDateRange.fromDate && date < hotoReportDateRange.fromDate) return false;
-    if (hotoReportDateRange.toDate && date > hotoReportDateRange.toDate) return false;
-    if (hotoReportShift !== 'all' && String(row.shift_code || '').toUpperCase() !== hotoReportShift) return false;
-    const q = [row.device_serial, row.to_holder_name, row.from_holder_name, row.to_holder_employee_id, row.from_holder_employee_id, gcValinorIdForRow(row), row.transaction_type, row.shift_code].join(' ').toLowerCase();
-    return q.includes(hotoReportSearch.toLowerCase());
-  });
   const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
   // Valinor ID is recorded on the handover. Reuse that value for its matching takeover row.
   const handoverValinorByAssignment = new Map(hotoReportRows
@@ -636,6 +626,14 @@ export default function OperationsLiveWorkspace() {
   const gcValinorIdForRow = (row) => isHotoTakeover(row)
     ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.to_holder_valinor_id || '')
     : (row.to_holder_valinor_id || '');
+  const filteredHotoReportRows = hotoReportRows.filter((row) => {
+    const date = String(row.shift_date || row.shift_business_date || '');
+    if (hotoReportDateRange.fromDate && date < hotoReportDateRange.fromDate) return false;
+    if (hotoReportDateRange.toDate && date > hotoReportDateRange.toDate) return false;
+    if (hotoReportShift !== 'all' && String(row.shift_code || '').toUpperCase() !== hotoReportShift) return false;
+    const q = [row.device_serial, row.to_holder_name, row.from_holder_name, row.to_holder_employee_id, row.from_holder_employee_id, gcValinorIdForRow(row), row.transaction_type, row.shift_code].join(' ').toLowerCase();
+    return q.includes(hotoReportSearch.toLowerCase());
+  });
   const handedOverHhdSerials = new Set(filteredHotoReportRows
     .filter((row) => !isHotoTakeover(row))
     .map((row) => String(row.device_serial || '').trim().toUpperCase()).filter(Boolean));
@@ -897,8 +895,7 @@ export default function OperationsLiveWorkspace() {
           <Field label="Designation"><select value={employeeForm.designation} onChange={(e) => setEmployeeForm({ ...employeeForm, designation: e.target.value })}><option>Lead</option><option>Sr. Lead</option><option>AM</option><option>Asset Manager</option><option>Site Lead</option></select></Field>
           <Field label="Process"><input value={employeeForm.process} onChange={(e) => setEmployeeForm({ ...employeeForm, process: e.target.value })}/></Field>
           <Field label="Work email"><input type="email" value={employeeForm.email} onChange={(e) => setEmployeeForm({ ...employeeForm, email: e.target.value })}/></Field>
-          <div className="ol-form-actions"><Button type="submit">Save employee master</Button></div>
-        </form>}
+          <div className="ol-form-actions"><Button type="submit">Save employee master</Button></div>        </form>}
         <div className="ol-simple-table"><table><thead><tr><th>Employee ID</th><th>Name</th><th>Designation</th><th>Process</th><th>Site</th><th>Status</th><th>Login linked</th></tr></thead><tbody>{employees.map((e) => <tr key={e.employee_id}><td className="ol-mono">{e.employee_id}</td><td>{e.employee_name}</td><td>{e.designation}</td><td>{e.process || '—'}</td><td>{e.site_code}</td><td><Pill tone={e.employment_status === 'active' ? 'success' : 'warning'}>{human(e.employment_status)}</Pill></td><td>{e.linked_user_id ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!employees.length && <Empty title="No employee records" detail="Add or provision an on-roll employee account before enabling Custodian access."/>}</div>
       </Panel>}
 
