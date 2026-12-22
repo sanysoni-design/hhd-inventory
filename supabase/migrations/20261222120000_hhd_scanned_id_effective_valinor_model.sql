@@ -96,7 +96,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    'coalesce(nullif(trim(h.scanned_id),''''),nullif(trim(h.effective_valinor_id),''''),nullif(trim(h.to_holder_valinor_id),''''),wv.valinor_id) as event_valinor_id,'
+    'nullif(trim(h.scanned_id),'''') as event_valinor_id,'
   );
 
   v_old := 'ph.process_snapshot,ph.process_valinor_id,ph.process_mapping_source_tab,';
@@ -116,7 +116,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    'coalesce(nullif(trim(ph.scanned_id),''''),nullif(trim(ph.effective_valinor_id),''''),nullif(trim(ph.to_holder_valinor_id),''''),pwv.valinor_id) as event_valinor_id'
+    'nullif(trim(ph.scanned_id),'''') as event_valinor_id'
   );
 
   v_old := 'coalesce(nullif(e.process_valinor_id,''''),nullif(prev.process_valinor_id,''''),prev.event_valinor_id)';
@@ -126,7 +126,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    'coalesce(prev.event_valinor_id,nullif(e.scanned_id,''''),nullif(e.effective_valinor_id,''''),nullif(e.process_valinor_id,''''))'
+    'coalesce(prev.event_valinor_id,nullif(e.scanned_id,''''))'
   );
 
   v_old := 'coalesce(nullif(e.process_valinor_id,''''),e.event_valinor_id)';
@@ -136,7 +136,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    'coalesce(nullif(e.scanned_id,''''),nullif(e.effective_valinor_id,''''),e.event_valinor_id)'
+    'coalesce(nullif(e.scanned_id,''''),e.event_valinor_id)'
   );
 
   v_old := '''valinor_id'',e.report_valinor_id,';
@@ -146,7 +146,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    '''scanned_id'',coalesce(e.scanned_id,e.report_valinor_id),''effective_valinor_id'',coalesce(e.scanned_id,e.effective_valinor_id,e.report_valinor_id),''valinor_id'',e.report_valinor_id,'
+    '''scanned_id'',e.report_scanned_id,''effective_valinor_id'',e.report_scanned_id,''valinor_id'',e.report_valinor_id,'
   );
 
   execute v_def;
