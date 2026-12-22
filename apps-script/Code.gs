@@ -457,6 +457,23 @@ function gcSheetSync_() {
   const values = sh.getDataRange().getDisplayValues();
   need_(values.length > 1, 'GC source sheet has no data rows');
   const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Sub Cost center is maintained separately in the approved "GC-TL Data" tab.
+  // Join it to the GC master strictly by Valinor ID; never infer it from BranchCode.
+  const gcTlData = ss.getSheetByName('GC-TL Data');
+  need_(gcTlData, 'GC-TL Data tab not found; Sub Cost center sync cannot continue');
+  const subValues = gcTlData.getDataRange().getDisplayValues();
+  need_(subValues.length > 1, 'GC-TL Data tab has no data rows');
+  const subHeaders = subValues[0].map(norm);
+  const subValinorIx = subHeaders.findIndex(h => ['valinor','valinorid','valinorbarcode'].includes(h));
+  const subCostIx = subHeaders.indexOf('subcostcenter');
+  need_(subValinorIx >= 0, 'GC-TL Data missing Valinor ID column');
+  need_(subCostIx >= 0, 'GC-TL Data missing exact header: Sub Cost center');
+  const subCostByValinor = new Map();
+  subValues.slice(1).forEach(r => {
+    const key = String(r[subValinorIx] || '').trim().toUpperCase();
+    const value = String(r[subCostIx] || '').trim();
+    if (key && value) subCostByValinor.set(key, value);
+  });
   const headers = values[0].map(norm);
   const findCol = (...names) => {
     const i = headers.findIndex(h => names.includes(h));
@@ -488,6 +505,7 @@ function gcSheetSync_() {
       Designation: designation,
       BranchCode: String(r[ix.branch] || '').trim().toUpperCase(),
       CurrentStatus: String(r[ix.status] || '').trim().toUpperCase(),
+      SubCostCenter: subCostByValinor.get(valinor) || null,
       SyncedAt: null,
     });
   });
