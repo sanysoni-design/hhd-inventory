@@ -219,7 +219,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     try {
       const result = await operationsApi.validateHotoWorker(employeeId, site, target ? 'mid_shift_swap' : 'handover');
       if (result?.valid && result?.available) {
-        const candidate = { ...result.worker, manual_override: false };
+        const candidate = { ...result.worker, scanned_id: employeeId, manual_override: false };
         if (target) {
           if (currentHolder?.employee_id && candidate.employee_id?.toUpperCase() === currentHolder.employee_id.toUpperCase()) {
             fail('The receiving GC / TL is already the current holder. Scan a different GC / TL ID.');
@@ -257,6 +257,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
     }
     const candidate = {
       employee_id: id,
+      scanned_id: id,
       employee_name: name,
       worker_type: type,
       site_code: site,
