@@ -667,7 +667,9 @@ export default function OperationsLiveWorkspace() {
     const gcValinorId = gcValinorIdForRow(row);
     const key = [row.shift_date || row.shift_business_date || 'unknown', row.shift_code || 'unknown', gcId || gcName || 'unknown'].join('|');
     if (!acc[key]) acc[key] = { date: row.shift_date || row.shift_business_date || '—', shift: row.shift_code || '—', gcName: gcName || 'Not recorded', gcId: gcId || '—', gcValinorId: gcValinorId || '—', subCostCenter: row.sub_cost_center || null, process: row.process || null, handovers: 0, takeovers: 0, devices: new Set() };
-    else if ((!acc[key].gcValinorId || acc[key].gcValinorId === '—') && gcValinorId) acc[key].gcValinorId = gcValinorId;\n    else { if (!acc[key].subCostCenter && row.sub_cost_center) acc[key].subCostCenter = row.sub_cost_center; if (!acc[key].process && row.process) acc[key].process = row.process; }
+    else if ((!acc[key].gcValinorId || acc[key].gcValinorId === '—') && gcValinorId) acc[key].gcValinorId = gcValinorId;
+    if (!acc[key].subCostCenter && row.sub_cost_center) acc[key].subCostCenter = row.sub_cost_center;
+    if (!acc[key].process && row.process) acc[key].process = row.process;
     if (isTakeover) acc[key].takeovers += 1; else acc[key].handovers += 1;
     if (row.device_serial) acc[key].devices.add(row.device_serial);
     return acc;
@@ -689,7 +691,7 @@ export default function OperationsLiveWorkspace() {
       ['GC / TL Name', (r) => String(r.transaction_type || '').toLowerCase().includes('takeover') ? r.from_holder_name : r.to_holder_name],
       ['GC / TL Employee ID', (r) => isHotoTakeover(r) ? r.from_holder_employee_id : r.to_holder_employee_id],
       ['GC / TL Scanned ID', (r) => exportScannedId(r)],
-      ['Effective Valinor ID', (r) => exportScannedId(r)],
+      ['Effective Valinor ID', (r) => exportScannedId(r)], ['Sub Cost Center', (r) => r.sub_cost_center], ['Process', (r) => r.process],
       ['From Holder', (r) => r.from_holder_name || r.from_holder_employee_id || r.from_holder_type],
       ['To Holder', (r) => r.to_holder_name || r.to_holder_employee_id || r.to_holder_type],
       ['Performed At', (r) => r.performed_at], ['Validation Source', (r) => r.worker_validation_source],
