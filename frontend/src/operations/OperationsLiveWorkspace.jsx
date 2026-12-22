@@ -692,8 +692,10 @@ export default function OperationsLiveWorkspace() {
     const officialValinorId = gcOfficialValinorIdForRow(row);
     const key = [row.shift_date || row.shift_business_date || 'unknown', row.shift_code || 'unknown', gcId || gcName || 'unknown'].join('|');
     if (!acc[key]) acc[key] = { date: row.shift_date || row.shift_business_date || '—', shift: row.shift_code || '—', gcName: gcName || 'Not recorded', gcId: gcId || '—', gcValinorId: gcValinorId || '—', officialValinorId: officialValinorId || '—', subCostCenter: row.sub_cost_center || null, process: row.process || null, handovers: 0, takeovers: 0, devices: new Set() };
-    else if ((!acc[key].gcValinorId || acc[key].gcValinorId === '—') && gcValinorId) acc[key].gcValinorId = gcValinorId;
-    else if ((!acc[key].officialValinorId || acc[key].officialValinorId === '—') && officialValinorId) acc[key].officialValinorId = officialValinorId;
+    else {
+      if ((!acc[key].gcValinorId || acc[key].gcValinorId === '—') && gcValinorId) acc[key].gcValinorId = gcValinorId;
+      if ((!acc[key].officialValinorId || acc[key].officialValinorId === '—') && officialValinorId) acc[key].officialValinorId = officialValinorId;
+    }
     if (!acc[key].subCostCenter && row.sub_cost_center) acc[key].subCostCenter = row.sub_cost_center;
     if (!acc[key].process && row.process) acc[key].process = row.process;
     if (isTakeover) acc[key].takeovers += 1; else acc[key].handovers += 1;
