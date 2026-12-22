@@ -626,8 +626,8 @@ export default function OperationsLiveWorkspace() {
   const gcEmployeeIdForRow = (row) => isHotoTakeover(row) ? row.from_holder_employee_id : row.to_holder_employee_id;
   const gcValinorIdForRow = (row) => {
     const transactionScannedId = isHotoTakeover(row)
-      ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.scanned_id || row.to_holder_valinor_id)
-      : (row.scanned_id || row.to_holder_valinor_id);
+      ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.scanned_id)
+      : row.scanned_id;
     return String(transactionScannedId || '').trim();
   };
   const filteredHotoReportRows = hotoReportRows.filter((row) => {
