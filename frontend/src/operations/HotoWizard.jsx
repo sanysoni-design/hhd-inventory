@@ -363,7 +363,7 @@ export default function HotoWizard({ site, onComplete, canTakeover = false }) {
         });
       } else {
         transactionResult = await operationsApi.recordHotoTransferWithCondition({
-          device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, site_code: site,
+          device_serial: activeDevice.serial, offroll_employee_id: activeWorker.employee_id, scanned_id: activeWorker.scanned_id, site_code: site,
           shift_code: shift, shift_date: null, transaction_type: 'handover', notes: notes || null,
           valinor_id: activeWorker.manual_override ? (activeWorker.valinor_id || null) : (activeWorker.valinor_id || null),
           manual_override: Boolean(activeWorker.manual_override),
