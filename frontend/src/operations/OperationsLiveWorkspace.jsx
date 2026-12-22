@@ -631,6 +631,7 @@ export default function OperationsLiveWorkspace() {
     return String(transactionScannedId || '').trim();
   };
   const gcEmployeeIdForRow = (row) => {
+    if (row.resolved_gc_employee_id) return String(row.resolved_gc_employee_id).trim();
     const rawEmployeeId = String((isHotoTakeover(row) ? row.from_holder_employee_id : row.to_holder_employee_id) || '').trim();
     const valinor = String(row.effective_valinor_id || row.to_holder_valinor_id || '').trim().toUpperCase();
     const matchedWorker = valinor ? workerByValinor.get(valinor) : null;
