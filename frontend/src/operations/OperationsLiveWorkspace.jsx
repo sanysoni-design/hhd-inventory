@@ -625,10 +625,10 @@ export default function OperationsLiveWorkspace() {
     .map((row) => [String(row.primary_assignment_id), String(row.to_holder_valinor_id).trim()]));
   const gcEmployeeIdForRow = (row) => isHotoTakeover(row) ? row.from_holder_employee_id : row.to_holder_employee_id;
   const gcValinorIdForRow = (row) => {
-    const transactionValinor = isHotoTakeover(row)
-      ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.to_holder_valinor_id)
-      : row.to_holder_valinor_id;
-    return String(transactionValinor || valinorByEmployeeId.get(normalizeEmployeeId(gcEmployeeIdForRow(row))) || '').trim();
+    const transactionScannedId = isHotoTakeover(row)
+      ? (handoverValinorByAssignment.get(String(row.primary_assignment_id || '')) || row.scanned_id || row.to_holder_valinor_id)
+      : (row.scanned_id || row.to_holder_valinor_id);
+    return String(transactionScannedId || '').trim();
   };
   const filteredHotoReportRows = hotoReportRows.filter((row) => {
     const date = String(row.shift_date || row.shift_business_date || '');
@@ -698,20 +698,15 @@ export default function OperationsLiveWorkspace() {
     } catch (e) {
       // HR Master fallback below remains available if the process-wise lookup is unavailable.
     }
-    const exportValinorId = (row) => {
-      const employeeId = gcEmployeeIdForRow(row);
-      return gcValinorIdForRow(row)
-        || processValinorByEmployeeId.get(normalizeEmployeeId(employeeId))
-        || valinorByEmployeeId.get(normalizeEmployeeId(employeeId))
-        || '';
-    };
+    const exportScannedId = (row) => gcValinorIdForRow(row) || '';
     const columns = [
       ['Shift Date', (r) => r.shift_date || r.shift_business_date], ['Shift', (r) => r.shift_code],
       ['Transaction Type', (r) => r.transaction_type], ['HHD Serial', (r) => r.device_serial],
       ['IMEI', (r) => holderBySerial.get(String(r.device_serial || '').toUpperCase())?.imei_number],
       ['GC / TL Name', (r) => String(r.transaction_type || '').toLowerCase().includes('takeover') ? r.from_holder_name : r.to_holder_name],
       ['GC / TL Employee ID', (r) => isHotoTakeover(r) ? r.from_holder_employee_id : r.to_holder_employee_id],
-      ['GC / TL Valinor ID', (r) => exportValinorId(r)],
+      ['GC / TL Scanned ID', (r) => exportScannedId(r)],
+      ['Effective Valinor ID', (r) => exportScannedId(r)],
       ['From Holder', (r) => r.from_holder_name || r.from_holder_employee_id || r.from_holder_type],
       ['To Holder', (r) => r.to_holder_name || r.to_holder_employee_id || r.to_holder_type],
       ['Performed At', (r) => r.performed_at], ['Validation Source', (r) => r.worker_validation_source],
@@ -1133,11 +1128,11 @@ export default function OperationsLiveWorkspace() {
             <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th><th>Pending (count difference)</th></tr></thead><tbody>{shiftWiseSummaryRows.map((g) => <tr key={g.date + '-' + g.shift}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td><td>{g.handovers-g.takeovers}</td></tr>)}{!shiftWiseSummaryRows.length && <tr><td colSpan="6"><Empty title="No shift summary available" detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
           </Panel>
           <Panel title="Shift-wise summary" subtitle="One row per shift date, shift code and GC/TL identity. Device count is unique HHD serials in that group.">
-            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>GC / TL name</th><th>Employee ID</th><th>Valinor ID</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th></tr></thead><tbody>{pagedHotoSummaryRows.map((g) => <tr key={[g.date,g.shift,g.gcId].join('-')}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td>{g.gcName}</td><td className="ol-mono">{g.gcId}</td><td className="ol-mono">{g.gcValinorId}</td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td></tr>)}{!hotoSummaryRows.length && <tr><td colSpan="8"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No HOTO transactions found'} detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
+            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>GC / TL name</th><th>Employee ID</th><th>Scanned ID</th><th>Effective Valinor ID</th><th>Unique HHDs</th><th>Handovers</th><th>Takeovers</th></tr></thead><tbody>{pagedHotoSummaryRows.map((g) => <tr key={[g.date,g.shift,g.gcId].join('-')}><td>{g.date}</td><td><Pill tone="info">Shift {g.shift}</Pill></td><td>{g.gcName}</td><td className="ol-mono">{g.gcId}</td><td className="ol-mono">{g.gcValinorId}</td><td className="ol-mono">{g.gcValinorId}</td><td><strong>{g.devices.size}</strong></td><td>{g.handovers}</td><td>{g.takeovers}</td></tr>)}{!hotoSummaryRows.length && <tr><td colSpan="8"><Empty title={hotoReportLoading ? 'Loading HOTO history' : 'No HOTO transactions found'} detail="Change the date or shift filters, or refresh after new HOTO activity."/></td></tr>}</tbody></table></div>
             <div className="ol-hoto-pagination"><span>{pageRange(hotoSummaryPage, hotoSummaryRows.length, hotoSummaryPageCount)}</span><div><Button tone="secondary" disabled={hotoSummaryPage <= 1} onClick={() => setHotoSummaryPage((p) => Math.max(1,p-1))}>Previous</Button><Button tone="secondary" disabled={hotoSummaryPage >= hotoSummaryPageCount} onClick={() => setHotoSummaryPage((p) => Math.min(hotoSummaryPageCount,p+1))}>Next</Button></div></div>
           </Panel>
           <Panel title="HHD-level deployment and takeover history" subtitle="Each row is one recorded HOTO event, with device serial, IMEI where available, GC/TL identity, shift and exact transaction timestamp.">
-            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>HOTO date/time</th><th>Event</th><th>HHD serial</th><th>IMEI</th><th>Physical condition</th><th>Physical damage detail</th><th>Functional condition</th><th>Functional failure detail</th><th>GC / TL name</th><th>Employee ID</th><th>Valinor ID</th><th>From → To</th><th>Validation / override</th></tr></thead><tbody>{pagedHotoHistoryRows.map((r) => {
+            <div className="ol-simple-table"><table><thead><tr><th>Shift date</th><th>Shift</th><th>HOTO date/time</th><th>Event</th><th>HHD serial</th><th>IMEI</th><th>Physical condition</th><th>Physical damage detail</th><th>Functional condition</th><th>Functional failure detail</th><th>GC / TL name</th><th>Employee ID</th><th>Scanned ID</th><th>Effective Valinor ID</th><th>From → To</th><th>Validation / override</th></tr></thead><tbody>{pagedHotoHistoryRows.map((r) => {
               const takeover = isHotoTakeover(r);
               const gcName = takeover ? r.from_holder_name : r.to_holder_name;
               const gcId = takeover ? r.from_holder_employee_id : r.to_holder_employee_id;
