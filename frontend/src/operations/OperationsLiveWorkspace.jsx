@@ -615,14 +615,10 @@ export default function OperationsLiveWorkspace() {
   const maxWeeklyChanges = Math.max(1, ...((conditionDashboard?.weekly || []).map((w) => Number(w.total_changes) || 0)));
   const holderBySerial = new Map(holderRows.map((row) => [String(row.device_serial || '').toUpperCase(), row]));
   const isHotoTakeover = (row) => { const type = String(row.transaction_type || '').toLowerCase(); return type.includes('takeover') || type.includes('return'); };
-  // HR Master is already loaded for HOTO users; use it as the authoritative Valinor fallback.
-  const normalizeEmployeeId = (value) => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const valinorByEmployeeId = new Map(offrollWorkers
-    .filter((worker) => worker.employee_id && worker.valinor_id)
-    .map((worker) => [normalizeEmployeeId(worker.employee_id), String(worker.valinor_id).trim()]));
+  // The captured scan is the only effective identity used by Shift-wise reporting.
   const handoverValinorByAssignment = new Map(hotoReportRows
-    .filter((row) => !isHotoTakeover(row) && row.primary_assignment_id && row.to_holder_valinor_id)
-    .map((row) => [String(row.primary_assignment_id), String(row.to_holder_valinor_id).trim()]));
+    .filter((row) => !isHotoTakeover(row) && row.primary_assignment_id && row.scanned_id)
+    .map((row) => [String(row.primary_assignment_id), String(row.scanned_id).trim()]));
   const gcEmployeeIdForRow = (row) => isHotoTakeover(row) ? row.from_holder_employee_id : row.to_holder_employee_id;
   const gcValinorIdForRow = (row) => {
     const transactionScannedId = isHotoTakeover(row)
