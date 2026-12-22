@@ -126,7 +126,7 @@ begin
   v_def := replace(
     v_def,
     v_old,
-    'coalesce(prev.event_valinor_id,nullif(e.scanned_id,''''))'
+    'prev.event_valinor_id'
   );
 
   v_old := 'coalesce(nullif(e.process_valinor_id,''''),e.event_valinor_id)';
@@ -138,6 +138,10 @@ begin
     v_old,
     'coalesce(nullif(e.scanned_id,''''),e.event_valinor_id)'
   );
+
+  v_old := 'end as report_valinor_id,';
+  if position(v_old in v_def)=0 then raise exception 'Process report scanned ID insertion point not found'; end if;
+  v_def := replace(v_def,v_old,'end as report_valinor_id, case when e.is_takeover then prev.scanned_id else e.scanned_id end as report_scanned_id,');
 
   v_old := '''valinor_id'',e.report_valinor_id,';
   if position(v_old in v_def)=0 then
