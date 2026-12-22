@@ -139,7 +139,18 @@ begin
     'coalesce(nullif(e.scanned_id,''''),e.event_valinor_id)'
   );
 
-  v_old := 'end as report_valinor_id,';
+  -- Current holder stock attribution must use the scan captured at its latest
+  -- handover, not a Valinor ID inferred from Employee ID.
+  v_old := 'w.valinor_id,m.department,m.central_status,m.source_tab';
+  if position(v_old in v_def)=0 then raise exception 'Current stock identity projection not found'; end if;
+  v_def := replace(v_def,v_old,'last_scan.scanned_id as valinor_id,m.department,m.central_status,m.source_tab');
+
+  v_old := 'left join mapped m on upper(trim(m.valinor_id))=upper(trim(w.valinor_id))';
+  if position(v_old in v_def)=0 then raise exception 'Current stock mapping join not found'; end if;
+  v_def := replace(v_def,v_old,
+    'left join lateral (select ht.scanned_id from public.hoto_transactions ht where ht.site_code=d.site_code and ht.device_serial=d.device_serial and ht.to_holder_type=''offroll'' order by ht.performed_at desc,ht.id desc limit 1) last_scan on true left join mapped m on upper(trim(m.valinor_id))=upper(trim(last_scan.scanned_id))');
+
+    v_old := 'end as report_valinor_id,';
   if position(v_old in v_def)=0 then raise exception 'Process report scanned ID insertion point not found'; end if;
   v_def := replace(v_def,v_old,'end as report_valinor_id, case when e.is_takeover then prev.scanned_id else e.scanned_id end as report_scanned_id,');
 
