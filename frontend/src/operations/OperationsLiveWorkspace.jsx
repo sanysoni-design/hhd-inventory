@@ -140,6 +140,8 @@ export default function OperationsLiveWorkspace() {
   const [hotoReportLoading, setHotoReportLoading] = useState(false);
   const [hotoReportDateRange, setHotoReportDateRange] = useState(() => getReportDateRange('today'));
   const [hotoReportShift, setHotoReportShift] = useState('all');
+  const [hotoReportEventFilter, setHotoReportEventFilter] = useState('all');
+  const [defaulterPeriod, setDefaulterPeriod] = useState('weekly');
   const [hotoReportSearch, setHotoReportSearch] = useState('');
   const [hotoHistoryPage, setHotoHistoryPage] = useState(1);
   const [hotoSummaryPage, setHotoSummaryPage] = useState(1);
@@ -324,8 +326,8 @@ export default function OperationsLiveWorkspace() {
   }, [site, can]);
 
   useEffect(() => {
-    if (page === 'hoto-report') loadHotoDeploymentReport();
-  }, [page, loadHotoDeploymentReport]);
+    if ((page === 'hoto-report' || page === 'overview') && can('hoto', 'view')) loadHotoDeploymentReport();
+  }, [page, loadHotoDeploymentReport, can]);
 
   const login = async (e) => {
     e.preventDefault();
@@ -626,13 +628,23 @@ export default function OperationsLiveWorkspace() {
       : row.scanned_id;
     return String(transactionScannedId || '').trim();
   };
-  const filteredHotoReportRows = hotoReportRows.filter((row) => {
+  const baseFilteredHotoReportRows = hotoReportRows.filter((row) => {
     const date = String(row.shift_date || row.shift_business_date || '');
     if (hotoReportDateRange.fromDate && date < hotoReportDateRange.fromDate) return false;
     if (hotoReportDateRange.toDate && date > hotoReportDateRange.toDate) return false;
     if (hotoReportShift !== 'all' && String(row.shift_code || '').toUpperCase() !== hotoReportShift) return false;
     const q = [row.device_serial, row.to_holder_name, row.from_holder_name, row.to_holder_employee_id, row.from_holder_employee_id, gcValinorIdForRow(row), row.transaction_type, row.shift_code].join(' ').toLowerCase();
     return q.includes(hotoReportSearch.toLowerCase());
+  });
+  const closedAssignmentKeys = new Set(baseFilteredHotoReportRows.filter(isHotoTakeover).map((row) =>
+    String(row.primary_assignment_id || [row.device_serial, row.from_holder_employee_id].join('|'))
+  ));
+  const filteredHotoReportRows = baseFilteredHotoReportRows.filter((row) => {
+    if (hotoReportEventFilter === 'all') return true;
+    if (hotoReportEventFilter === 'handover') return !isHotoTakeover(row);
+    if (hotoReportEventFilter === 'takeover') return isHotoTakeover(row);
+    const key = String(row.primary_assignment_id || [row.device_serial, row.to_holder_employee_id].join('|'));
+    return !isHotoTakeover(row) && !closedAssignmentKeys.has(key);
   });
   const handedOverHhdSerials = new Set(filteredHotoReportRows
     .filter((row) => !isHotoTakeover(row))
@@ -707,7 +719,60 @@ export default function OperationsLiveWorkspace() {
     link.download = 'HHD_Shift_Wise_Deployment_' + site.replace(/[^a-z0-9_-]/gi, '_') + '_' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   };
-  useEffect(() => { setHotoHistoryPage(1); setHotoSummaryPage(1); }, [hotoReportDateRange, hotoReportShift, hotoReportSearch]);
+  useEffect(() => { setHotoHistoryPage(1); setHotoSummaryPage(1); }, [hotoReportDateRange, hotoReportShift, hotoReportSearch, hotoReportEventFilter]);
+
+
+  const defaulterDate = new Date();
+  const defaulterToday = new Date(defaulterDate.getTime() - defaulterDate.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  const defaulterStart = (() => {
+    if (defaulterPeriod === 'daily') return defaulterToday;
+    if (defaulterPeriod === 'monthly') return defaulterToday.slice(0,7) + '-01';
+    const d = new Date(defaulterDate); d.setDate(d.getDate()-6);
+    return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  })();
+  const defaulterEvents = (() => {
+    const events = [...hotoReportRows].sort((a,b) => new Date(a.performed_at)-new Date(b.performed_at));
+    const usedHandovers = new Set();
+    const flagged = [];
+    for (const takeover of events.filter(isHotoTakeover)) {
+      const holderId = String(takeover.from_holder_employee_id || '').trim();
+      const takeoverAt = new Date(takeover.performed_at).getTime();
+      const handover = [...events].reverse().find((candidate) => {
+        if (isHotoTakeover(candidate) || usedHandovers.has(candidate.id)) return false;
+        if (String(candidate.device_serial || '').toUpperCase() !== String(takeover.device_serial || '').toUpperCase()) return false;
+        if (String(candidate.to_holder_employee_id || '').trim() !== holderId) return false;
+        return new Date(candidate.performed_at).getTime() <= takeoverAt;
+      });
+      if (!handover) continue;
+      usedHandovers.add(handover.id);
+      const handoverCondition = String(handover.physical_condition || '').toLowerCase();
+      const takeoverCondition = String(takeover.physical_condition || '').toLowerCase();
+      const handoverDetail = String(handover.physical_condition_detail || '').trim();
+      const takeoverDetail = String(takeover.physical_condition_detail || '').trim();
+      const goodToDamaged = handoverCondition === 'good' && takeoverCondition === 'damaged';
+      const damagedDetailChanged = handoverCondition === 'damaged' && takeoverCondition === 'damaged'
+        && handoverDetail && takeoverDetail && handoverDetail.toLowerCase() !== takeoverDetail.toLowerCase();
+      if (!goodToDamaged && !damagedDetailChanged) continue;
+      const handoverDate = String(handover.shift_date || handover.shift_business_date || handover.performed_at || '').slice(0,10);
+      if (handoverDate < defaulterStart || handoverDate > defaulterToday) continue;
+      flagged.push({
+        device: handover.device_serial, gcName: handover.to_holder_name || takeover.from_holder_name || 'Not recorded',
+        employeeId: holderId, process: handover.process || takeover.process || 'Unmapped',
+        handoverDate, handoverShift: handover.shift_code || '—', takeoverDate: String(takeover.shift_date || takeover.shift_business_date || takeover.performed_at || '').slice(0,10),
+        takeoverShift: takeover.shift_code || '—', handoverCondition: handoverCondition,
+        handoverDetail: handoverDetail || '—', takeoverDetail: takeoverDetail || '—',
+        reason: goodToDamaged ? 'Good → Damaged' : 'Damage detail changed',
+      });
+    }
+    return flagged.sort((a,b) => b.handoverDate.localeCompare(a.handoverDate));
+  })();
+  const defaulterSummary = Object.values(defaulterEvents.reduce((acc, event) => {
+    const key = event.employeeId || event.gcName;
+    if (!acc[key]) acc[key] = { ...event, devices: new Set(), events: 0, shifts: new Set(), dates: new Set() };
+    acc[key].devices.add(event.device); acc[key].events += 1;
+    acc[key].shifts.add(event.handoverShift); acc[key].dates.add(event.handoverDate);
+    return acc;
+  }, {})).sort((a,b) => b.devices.size-a.devices.size || b.events-a.events || a.gcName.localeCompare(b.gcName)).slice(0,10);
 
   const filteredHolderRows = holderRows.filter((d) => {
     const query = `${d.device_serial} ${d.imei_number || ''} ${d.current_gc_tl_name || ''} ${d.current_gc_tl_employee_id || ''} ${d.current_holder_employee_id || ''}`.toLowerCase();
@@ -844,6 +909,21 @@ export default function OperationsLiveWorkspace() {
 
       {page === 'overview' && <>
         <div className="ol-welcome"><div><span className="ol-eyebrow">SITE WORKSPACE</span><h2>{site || 'No site assigned'}</h2><p>Authenticated as {primaryRoleName}. Only assigned site and record permissions are available.</p></div><Pill tone="info">{currentRoles.map((r) => roleLabel(r)).join(' / ') || 'No role'}</Pill></div>
+
+        {can('hoto', 'view') && <Panel title="GC / TL Defaulter Dashboard" subtitle="Flags HHDs handed over Good and taken over Damaged, or taken over Damaged with a different recorded damage detail. Period is based on handover date.">
+          <div className="ol-holder-filters">
+            <Field label="Period"><select value={defaulterPeriod} onChange={(e) => setDefaulterPeriod(e.target.value)}><option value="daily">Daily · Today</option><option value="weekly">Weekly · Last 7 days</option><option value="monthly">Monthly · Current month</option></select></Field>
+            <Pill tone="info">{defaulterEvents.length} flagged HHD events</Pill>
+            <Button tone="secondary" onClick={loadHotoDeploymentReport} disabled={hotoReportLoading}><RefreshCw size={15}/> Refresh data</Button>
+          </div>
+          <Panel title="Top 10 GC / TL defaulters" subtitle="Ranked by distinct HHDs with condition discrepancy. Includes process, handover date and shift.">
+            <div className="ol-simple-table"><table><thead><tr><th>Rank</th><th>GC / TL</th><th>Employee ID</th><th>Process</th><th>Unique HHDs</th><th>Events</th><th>Handover dates</th><th>Shifts</th></tr></thead><tbody>{defaulterSummary.map((g,i) => <tr key={g.employeeId || g.gcName}><td>{i+1}</td><td>{g.gcName}</td><td className="ol-mono">{g.employeeId || '—'}</td><td>{g.process}</td><td><strong>{g.devices.size}</strong></td><td>{g.events}</td><td>{[...g.dates].sort().join(', ')}</td><td>{[...g.shifts].sort().join(', ')}</td></tr>)}{!defaulterSummary.length && <tr><td colSpan="8"><Empty title={hotoReportLoading ? 'Loading defaulter data' : 'No defaulter events found'} detail="No matching Good-to-Damaged or changed damage-detail handover/takeover pairs in this period."/></td></tr>}</tbody></table></div>
+          </Panel>
+          <Panel title="Defaulter HHD event details" subtitle="One row per matched HOTO lifecycle with a qualifying condition discrepancy.">
+            <div className="ol-simple-table"><table><thead><tr><th>HHD Serial</th><th>GC / TL</th><th>Employee ID</th><th>Process</th><th>Handover date / shift</th><th>Takeover date / shift</th><th>Handover condition</th><th>Takeover condition</th><th>Flag</th></tr></thead><tbody>{defaulterEvents.map((e,i) => <tr key={e.device + '-' + e.employeeId + '-' + e.handoverDate + '-' + i}><td className="ol-mono">{e.device}</td><td>{e.gcName}</td><td className="ol-mono">{e.employeeId}</td><td>{e.process}</td><td>{e.handoverDate} / {e.handoverShift}</td><td>{e.takeoverDate} / {e.takeoverShift}</td><td>{human(e.handoverCondition)} · {e.handoverDetail}</td><td>Damaged · {e.takeoverDetail}</td><td><Pill tone="warning">{e.reason}</Pill></td></tr>)}{!defaulterEvents.length && <tr><td colSpan="9"><Empty title="No discrepancy events" detail="The selected period has no qualifying HOTO condition changes."/></td></tr>}</tbody></table></div>
+          </Panel>
+        </Panel>}
+
         <div className="ol-metric-grid">
           <Metric title="Available Ops stock" value={fmt(summary.available)} note="Good + working; subject to STO / Asset Manager custody validation" icon={Boxes} tone="blue"/>
           <Metric title="GC / TL deployed HHDs" value={fmt(summary.assigned)} note="Physical devices currently held on shift" icon={Smartphone} tone="violet"/>
@@ -1093,8 +1173,9 @@ export default function OperationsLiveWorkspace() {
           <div className="ol-holder-filters">
             <ReportDateFilter value={hotoReportDateRange} onChange={setHotoReportDateRange}/>
             <Field label="Shift"><select value={hotoReportShift} onChange={(e) => setHotoReportShift(e.target.value)}><option value="all">All shifts</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></select></Field>
+            <Field label="Transaction status"><select value={hotoReportEventFilter} onChange={(e) => setHotoReportEventFilter(e.target.value)}><option value="all">Handover / Takeover / Pending</option><option value="handover">Handover</option><option value="takeover">Takeover</option><option value="pending">Pending</option></select></Field>
             <label className="ol-holder-search"><span>Search GC/TL / HHD / Employee ID</span><div className="ol-toolbar"><Search size={16}/><input value={hotoReportSearch} onChange={(e) => setHotoReportSearch(e.target.value)} placeholder="Search name, ID, serial or event"/></div></label>
-            <Button tone="secondary" onClick={() => { setHotoReportDateRange(getReportDateRange('today')); setHotoReportShift('all'); setHotoReportSearch(''); }}>Clear filters</Button>
+            <Button tone="secondary" onClick={() => { setHotoReportDateRange(getReportDateRange('today')); setHotoReportShift('all'); setHotoReportEventFilter('all'); setHotoReportSearch(''); }}>Clear filters</Button>
           </div>
           <div className="ol-metric-grid ol-hoto-kpi-grid">
             <Metric title="Total HHDs" value={totalOperationsHhds == null ? '—' : fmt(totalOperationsHhds)} note="Available with Operations" icon={Smartphone} tone="blue"/>
