@@ -398,6 +398,7 @@ export const operationsApi = {
     p_manual_worker_type: row.manual_worker_type || null,
     p_override_reason: row.override_reason || null,
     p_valinor_id: row.valinor_id || null,
+    p_scanned_id: row.scanned_id || row.offroll_employee_id || null,
     p_physical_condition: row.physical_condition,
     p_functional_condition: row.functional_condition,
     p_physical_condition_detail: row.physical_condition_detail || null,
