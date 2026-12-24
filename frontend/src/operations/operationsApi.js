@@ -235,8 +235,22 @@ export const operationsApi = {
   }),
   listUsers: (siteCode = '*') => rpc('hhd_admin_list_users', { p_site_code: siteCode }),
   listAuditEvents: (siteCode = '*', limit = 100) => rpc('hhd_admin_list_audit_events', { p_site_code: siteCode, p_limit: limit }),
-  listDeviceMovements: (siteCode, search = '', limit = 200) => rpc('hhd_list_device_movement_ledger', {
-    p_site_code: siteCode, p_search: search || null, p_limit: limit,
+  listDeviceMovementsPage: (siteCode, filters, cursor = null, limit = 100) => rpc('hhd_list_device_movement_ledger_page', {
+    p_site_code: siteCode,
+    p_from_date: filters.fromDate,
+    p_to_date: filters.toDate,
+    p_event_filter: filters.eventFilter || 'all',
+    p_search: filters.search || null,
+    p_limit: limit,
+    p_before_at: cursor?.at || null,
+    p_before_id: cursor?.id || null,
+  }),
+  exportDeviceMovements: (siteCode, filters) => rpc('hhd_export_device_movement_ledger', {
+    p_site_code: siteCode,
+    p_from_date: filters.fromDate,
+    p_to_date: filters.toDate,
+    p_event_filter: filters.eventFilter || 'all',
+    p_search: filters.search || null,
   }),
   exportInventoryLedger: (siteCode) => rpc('hhd_export_inventory_ledger', {
     p_site_code: siteCode,
