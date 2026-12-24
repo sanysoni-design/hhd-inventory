@@ -147,7 +147,8 @@ export default function OperationsLiveWorkspace() {
   const [movementToDate, setMovementToDate] = useState(() => kolkataDateKey());
   const [movementEventFilter, setMovementEventFilter] = useState('all');
   const [movementSearch, setMovementSearch] = useState('');
-  const [movementCursor, setMovementCursor] = useState(null);
+  const [movementAppliedSearch, setMovementAppliedSearch] = useState('');
+  const movementCursorRef = useRef(null);
   const [movementHasMore, setMovementHasMore] = useState(false);
   const [movementLoading, setMovementLoading] = useState(false);
   const [hotoReportRows, setHotoReportRows] = useState([]);
@@ -314,25 +315,26 @@ export default function OperationsLiveWorkspace() {
     }
     setMovementLoading(true);
     try {
-      const cursor = append ? movementCursor : null;
+      const cursor = append ? movementCursorRef.current : null;
+      if (!append) movementCursorRef.current = null;
       const result = await operationsApi.listDeviceMovementsPage(site, {
         fromDate: movementFromDate,
         toDate: movementToDate,
         eventFilter: movementEventFilter,
-        search: movementSearch.trim(),
+        search: movementAppliedSearch,
       }, cursor, 100);
       const rows = Array.isArray(result?.rows) ? result.rows : [];
       setMovementRows((current) => append ? [...current, ...rows] : rows);
       setMovementHasMore(Boolean(result?.has_more));
-      setMovementCursor(result?.has_more && result?.next_cursor_at && result?.next_cursor_id
-        ? { at: result.next_cursor_at, id: result.next_cursor_id } : null);
+      movementCursorRef.current = result?.has_more && result?.next_cursor_at && result?.next_cursor_id
+        ? { at: result.next_cursor_at, id: result.next_cursor_id } : null;
     } catch (e) {
       flash(e.message || 'Unable to load movement ledger.', 'error');
       if (!append) setMovementRows([]);
     } finally {
       setMovementLoading(false);
     }
-  }, [context, site, can, movementFromDate, movementToDate, movementEventFilter, movementSearch, movementCursor]);
+  }, [context, site, can, movementFromDate, movementToDate, movementEventFilter, movementAppliedSearch]);
 
   const loadConditionDashboard = useCallback(async () => {
     if (!context || !site || !can('inventory', 'condition_history')) return;
@@ -871,7 +873,7 @@ export default function OperationsLiveWorkspace() {
         fromDate: movementFromDate,
         toDate: movementToDate,
         eventFilter: movementEventFilter,
-        search: movementSearch.trim(),
+        search: movementAppliedSearch,
       });
       const visibleRows = Array.isArray(rows) ? rows : [];
       const columns = [
@@ -1297,7 +1299,7 @@ export default function OperationsLiveWorkspace() {
         </div>
         <div className="ol-toolbar">
           <Search size={16}/><ScanInput value={movementSearch} onChange={setMovementSearch} placeholder="Search Serial / IMEI / reference ID"/>
-          <Button tone="secondary" onClick={() => loadMovementPage({ append: false })} disabled={movementLoading}><Search size={15}/> Search ledger</Button>
+          <Button tone="secondary" onClick={() => setMovementAppliedSearch(movementSearch.trim())} disabled={movementLoading}><Search size={15}/> Search ledger</Button>
           <span className="ol-muted">{movementRows.length.toLocaleString('en-IN')} records loaded</span>
         </div>
         <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && !movementLoading && <Empty title="No movement history" detail="No events match the selected dates and filters."/>}</div>
