@@ -21,6 +21,12 @@ const fmt = (v) => v == null ? '—' : new Intl.NumberFormat('en-IN').format(Num
 const when = (v) => v ? new Date(v).toLocaleString('en-IN') : '—';
 const human = (v) => String(v || '').replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase());
 const code = (v) => String(v || '').toUpperCase();
+const kolkataDateKey = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+const shiftDateKey = (dateKey, days) => {
+  const [y,m,d] = String(dateKey).split('-').map(Number);
+  const value = new Date(Date.UTC(y, m - 1, d + days));
+  return value.toISOString().slice(0, 10);
+};
 
 function Button({ children, onClick, disabled, tone = 'primary', type = 'button' }) {
   return <button type={type} className={`ol-button ol-button-${tone}`} onClick={onClick} disabled={disabled}>{children}</button>;
@@ -136,6 +142,15 @@ export default function OperationsLiveWorkspace() {
   const [hrRuns, setHrRuns] = useState([]);
   const [auditRows, setAuditRows] = useState([]);
   const [movementRows, setMovementRows] = useState([]);
+  const [movementDatePreset, setMovementDatePreset] = useState('7d');
+  const [movementFromDate, setMovementFromDate] = useState(() => shiftDateKey(kolkataDateKey(), -6));
+  const [movementToDate, setMovementToDate] = useState(() => kolkataDateKey());
+  const [movementEventFilter, setMovementEventFilter] = useState('all');
+  const [movementSearch, setMovementSearch] = useState('');
+  const [movementAppliedSearch, setMovementAppliedSearch] = useState('');
+  const movementCursorRef = useRef(null);
+  const [movementHasMore, setMovementHasMore] = useState(false);
+  const [movementLoading, setMovementLoading] = useState(false);
   const [hotoReportRows, setHotoReportRows] = useState([]);
   const [hotoReportLoading, setHotoReportLoading] = useState(false);
   const [hotoReportDateRange, setHotoReportDateRange] = useState(() => getReportDateRange('today'));
@@ -276,10 +291,7 @@ export default function OperationsLiveWorkspace() {
         const audit = await safe(() => operationsApi.listAuditEvents(isAdmin ? '*' : siteCode, 150), []);
         setAuditRows(Array.isArray(audit) ? audit : []);
       } else setAuditRows([]);
-      if (can('inventory', 'view') || can('admin_audit', 'view')) {
-        const movements = await safe(() => operationsApi.listDeviceMovements(siteCode, '', 200), []);
-        setMovementRows(Array.isArray(movements) ? movements : []);
-      } else setMovementRows([]);
+      // IMEI ledger is loaded on demand with its own date filters and cursor pagination.
       if (can('inventory', 'view')) {
         const holders = await safe(() => operationsApi.getOverviewCurrentHolders(siteCode), []);
         setHolderRows(Array.isArray(holders) ? holders : []);
@@ -294,6 +306,35 @@ export default function OperationsLiveWorkspace() {
       setBusy(false);
     }
   }, [context, can, isAdmin]);
+
+  const loadMovementPage = useCallback(async ({ append = false } = {}) => {
+    if (!context || !site || !(can('inventory', 'view') || can('admin_audit', 'view'))) return;
+    if (!movementFromDate || !movementToDate || movementFromDate > movementToDate) {
+      flash('Select a valid movement ledger date range.', 'error');
+      return;
+    }
+    setMovementLoading(true);
+    try {
+      const cursor = append ? movementCursorRef.current : null;
+      if (!append) movementCursorRef.current = null;
+      const result = await operationsApi.listDeviceMovementsPage(site, {
+        fromDate: movementFromDate,
+        toDate: movementToDate,
+        eventFilter: movementEventFilter,
+        search: movementAppliedSearch,
+      }, cursor, 100);
+      const rows = Array.isArray(result?.rows) ? result.rows : [];
+      setMovementRows((current) => append ? [...current, ...rows] : rows);
+      setMovementHasMore(Boolean(result?.has_more));
+      movementCursorRef.current = result?.has_more && result?.next_cursor_at && result?.next_cursor_id
+        ? { at: result.next_cursor_at, id: result.next_cursor_id } : null;
+    } catch (e) {
+      flash(e.message || 'Unable to load movement ledger.', 'error');
+      if (!append) setMovementRows([]);
+    } finally {
+      setMovementLoading(false);
+    }
+  }, [context, site, can, movementFromDate, movementToDate, movementEventFilter, movementAppliedSearch]);
 
   const loadConditionDashboard = useCallback(async () => {
     if (!context || !site || !can('inventory', 'condition_history')) return;
@@ -311,6 +352,9 @@ export default function OperationsLiveWorkspace() {
 
   useEffect(() => { if (context && site) loadSiteData(site); }, [context, site, loadSiteData]);
   useEffect(() => { if (page === 'condition-dashboard') loadConditionDashboard(); }, [page, loadConditionDashboard]);
+  useEffect(() => {
+    if (page === 'movement') loadMovementPage({ append: false });
+  }, [page, site, movementFromDate, movementToDate, movementEventFilter, loadMovementPage]);
 
   const loadHotoDeploymentReport = useCallback(async () => {
     if (!site || !can('hoto', 'view')) return;
@@ -822,10 +866,16 @@ export default function OperationsLiveWorkspace() {
   const exportMovementLedger = async () => {
     try {
       setBusy(true);
-      const rows = await operationsApi.exportInventoryLedger(site);
-      const visibleRows = (Array.isArray(rows) ? rows : []).filter((m) =>
-        `${m.device_serial || ''} ${m.imei_number || ''} ${m.event_type || ''} ${m.reference_id || ''} ${m.notes || ''} ${m.current_stock_status || ''} ${m.verification_status || ''}`.toLowerCase().includes(search.toLowerCase())
-      );
+      if (!movementFromDate || !movementToDate || movementFromDate > movementToDate) {
+        throw new Error('Select a valid movement ledger date range.');
+      }
+      const rows = await operationsApi.exportDeviceMovements(site, {
+        fromDate: movementFromDate,
+        toDate: movementToDate,
+        eventFilter: movementEventFilter,
+        search: movementAppliedSearch,
+      });
+      const visibleRows = Array.isArray(rows) ? rows : [];
       const columns = [
         ['Record Type','record_type'],['Ledger ID','ledger_id'],['Date / Time','performed_at'],['Site','site_code'],
         ['HHD Serial','device_serial'],['IMEI','imei_number'],['Movement / Record Type','event_type'],
@@ -850,11 +900,11 @@ export default function OperationsLiveWorkspace() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `HHD_Inventory_Ledger_${String(site || 'site').replace(/[^a-z0-9_-]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `HHD_IMEI_Movement_Ledger_${String(site || 'site').replace(/[^a-z0-9_-]/gi, '_')}_${movementFromDate}_to_${movementToDate}.csv`;
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-      flash(`Exported ${visibleRows.length} ledger and current-status records.`, 'success');
+      flash(`Exported ${visibleRows.length} records matching the selected ledger filters.`, 'success');
     } catch (err) {
-      flash(err.message || 'Unable to export inventory ledger.', 'error');
+      flash(err.message || 'Unable to export movement ledger.', 'error');
     } finally {
       setBusy(false);
     }
@@ -1227,9 +1277,37 @@ export default function OperationsLiveWorkspace() {
 
       {page === 'process-wise-hhd-report' && can('hoto', 'view') && <ProcessWiseDeploymentReport site={site} />}
 
-      {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological movement history plus current stock, verification and custody statuses." action={<Button tone="secondary" onClick={exportMovementLedger} disabled={busy}><Download size={15}/> Export full report</Button>}>
-        <div className="ol-toolbar"><Search size={16}/><ScanInput value={search} onChange={setSearch} placeholder="Scan or search Serial / IMEI / event / reference"/><Button tone="secondary" onClick={async () => { const rows = await operationsApi.listDeviceMovements(site, search, 300); setMovementRows(Array.isArray(rows) ? rows : []); }} disabled={busy}>Search ledger</Button></div>
-        <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.filter((m) => `${m.device_serial} ${m.imei_number} ${m.event_type} ${m.reference_id} ${m.notes}`.toLowerCase().includes(search.toLowerCase())).map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && <Empty title="No movement history" detail="Device movements will appear after reconciliation, custody, return, HOTO or STO transactions."/>}</div>
+      {page === 'movement' && <Panel title="IMEI-level device movement ledger" subtitle="Chronological movement history with date, event and search filters. Default view: last 7 days." action={<Button tone="secondary" onClick={exportMovementLedger} disabled={busy || movementLoading}><Download size={15}/> Export filtered report</Button>}>
+        <div className="ol-toolbar">
+          <select value={movementDatePreset} onChange={(e) => {
+            const preset = e.target.value; setMovementDatePreset(preset);
+            const today = kolkataDateKey();
+            if (preset === 'today') { setMovementFromDate(today); setMovementToDate(today); }
+            else if (preset === 'yesterday') { const d = shiftDateKey(today, -1); setMovementFromDate(d); setMovementToDate(d); }
+            else if (preset === '7d') { setMovementFromDate(shiftDateKey(today, -6)); setMovementToDate(today); }
+            else if (preset === '30d') { setMovementFromDate(shiftDateKey(today, -29)); setMovementToDate(today); }
+          }}>
+            <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="custom">Custom range</option>
+          </select>
+          {movementDatePreset === 'custom' && <>
+            <input type="date" value={movementFromDate} onChange={(e) => setMovementFromDate(e.target.value)} aria-label="From date"/>
+            <input type="date" value={movementToDate} onChange={(e) => setMovementToDate(e.target.value)} aria-label="To date"/>
+          </>}
+          <select value={movementEventFilter} onChange={(e) => setMovementEventFilter(e.target.value)} aria-label="Event filter">
+            <option value="all">All events</option><option value="hoto">HOTO</option><option value="custodian_verification">Custodian Verification</option><option value="sto">STO</option><option value="condition_change">Condition Change</option><option value="reconciliation">Reconciliation</option>
+          </select>
+        </div>
+        <div className="ol-toolbar">
+          <Search size={16}/><ScanInput value={movementSearch} onChange={setMovementSearch} placeholder="Search Serial / IMEI / reference ID"/>
+          <Button tone="secondary" onClick={() => setMovementAppliedSearch(movementSearch.trim())} disabled={movementLoading}><Search size={15}/> Search ledger</Button>
+          <span className="ol-muted">{movementRows.length.toLocaleString('en-IN')} records loaded</span>
+        </div>
+        <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Asset Serial</th><th>IMEI</th><th>Event</th><th>From</th><th>To</th><th>Condition</th><th>Change details</th><th>Reference</th><th>Performed by</th></tr></thead><tbody>{movementRows.map((m) => <tr key={m.id}><td>{when(m.performed_at)}</td><td className="ol-mono">{m.device_serial}</td><td className="ol-mono">{m.imei_number || '—'}</td><td><Pill tone="info">{human(m.event_type)}</Pill></td><td>{m.from_department || m.from_holder_id || '—'}</td><td>{m.to_department || m.to_holder_id || '—'}</td><td>{human(m.physical_condition)} / {human(m.functional_condition)}</td><td className="ol-change-detail">{Object.entries(m.metadata || {}).map(([key, value]) => `${human(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`).join(' · ') || m.notes || '—'}</td><td>{m.reference_type || '—'} {m.reference_id || ''}</td><td>{m.performed_by_name || (m.performed_by ? String(m.performed_by).slice(0, 8) : 'System')}</td></tr>)}</tbody></table>{!movementRows.length && !movementLoading && <Empty title="No movement history" detail="No events match the selected dates and filters."/>}</div>
+        <div className="ol-toolbar" style={{justifyContent:'center', marginTop:12}}>
+          {movementLoading && <span className="ol-muted">Loading movement history…</span>}
+          {!movementLoading && movementHasMore && <Button tone="secondary" onClick={() => loadMovementPage({ append: true })}>Load more historical records</Button>}
+          {!movementLoading && !movementHasMore && movementRows.length > 0 && <span className="ol-muted">All matching records loaded for this date range.</span>}
+        </div>
       </Panel>}
 
       <footer className="ol-footer"><span>HHD Control · Release 2</span><span>Backend authorization active · {site}</span></footer>
