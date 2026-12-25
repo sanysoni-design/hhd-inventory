@@ -465,6 +465,7 @@ export const operationsApi = {
     p_shift_code: filters.shift || null, p_department: filters.department || null,
     p_search: filters.search || null,
   }),
+  listInventoryReconciliationHistory: (siteCode, search = '') => rpc('hhd_list_inventory_reconciliation_history', { p_site_code: siteCode, p_search: search || null, p_limit: 500 }),
   reconcileOpeningPositions: (rows, reason) => rpc('hhd_admin_reconcile_device_positions', { p_rows: rows, p_reason: reason }),
   reconcileOpeningPosition: (row) => rpc('hhd_admin_reconcile_device_position', {
     p_device_serial: row.device_serial,

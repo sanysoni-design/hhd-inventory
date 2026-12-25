@@ -196,6 +196,9 @@ export default function OperationsLiveWorkspace() {
   const [roleAssignmentForm, setRoleAssignmentForm] = useState({ user_id: '', role_code: 'assigned_employee', site_code: '', site_codes: [] });
   const [employeeForm, setEmployeeForm] = useState({ employee_id: '', employee_name: '', site_code: '', designation: 'Lead', process: '', email: '', employment_status: 'active' });
   const [reconcileForm, setReconcileForm] = useState({ device_serial: '', site_code: '', owner_department: 'operations', stock_state: 'available', physical_condition: 'good', functional_condition: 'working', reason: '' });
+  const [reconciliationHistory, setReconciliationHistory] = useState([]);
+  const [reconciliationHistorySearch, setReconciliationHistorySearch] = useState('');
+  const [reconciliationHistoryLoading, setReconciliationHistoryLoading] = useState(false);
   const [conditionForm, setConditionForm] = useState({ device_serial: '', site_code: '', physical_condition: 'good', functional_condition: 'working', physical_condition_detail: '', functional_condition_detail: '', reason: '' });
 
   const profile = context?.user || null;
@@ -352,6 +355,7 @@ export default function OperationsLiveWorkspace() {
 
   useEffect(() => { if (context && site) loadSiteData(site); }, [context, site, loadSiteData]);
   useEffect(() => { if (page === 'condition-dashboard') loadConditionDashboard(); }, [page, loadConditionDashboard]);
+  useEffect(() => { if (page === 'reconcile') loadReconciliationHistory(); }, [page, site]);
   useEffect(() => {
     if (page === 'movement') loadMovementPage({ append: false });
   }, [page, site, movementFromDate, movementToDate, movementEventFilter, loadMovementPage]);
@@ -559,6 +563,16 @@ export default function OperationsLiveWorkspace() {
       setReconcileForm((x) => ({ ...x, device_serial: '', reason: '' }));
       await loadSiteData(site);
     } catch (e2) { flash(e2.message || 'Reconciliation failed.', 'error'); }
+  };
+
+  const loadReconciliationHistory = async () => {
+    if (!site || !(can('inventory', 'view') || can('inventory', 'reconcile') || can('admin_audit', 'view'))) return;
+    setReconciliationHistoryLoading(true);
+    try {
+      const rows = await operationsApi.listInventoryReconciliationHistory(site, reconciliationHistorySearch);
+      setReconciliationHistory(Array.isArray(rows) ? rows : []);
+    } catch (e) { flash(e.message || 'Reconciliation history could not be loaded.', 'error'); }
+    finally { setReconciliationHistoryLoading(false); }
   };
 
   const updateOperationsCondition = async (e) => {
@@ -1167,13 +1181,24 @@ export default function OperationsLiveWorkspace() {
           <Field label="Scan device Serial / unique IMEI"><ScanInput value={reconcileForm.device_serial} onChange={(value) => setReconcileForm((x) => ({ ...x, device_serial: value }))} required/></Field>
           <Field label="Site"><select value={reconcileForm.site_code || site} onChange={(e) => setReconcileForm({ ...reconcileForm, site_code: e.target.value })}>{siteOptions.map((s) => <option key={s}>{s}</option>)}</select></Field>
           <Field label="Current owner department"><select value={reconcileForm.owner_department} onChange={(e) => setReconcileForm({ ...reconcileForm, owner_department: e.target.value })}>{['operations','superstore','in_transit','vendor'].map((v) => <option key={v}>{v}</option>)}</select></Field>
-          <Field label="Stock state"><select value={reconcileForm.stock_state} onChange={(e) => setReconcileForm({ ...reconcileForm, stock_state: e.target.value })}>{['available','in_transit','quarantined','maintenance','lost','retired'].map((v) => <option key={v}>{v}</option>)}</select></Field>
+          <Field label="Stock state"><select value={reconcileForm.stock_state} onChange={(e) => setReconcileForm({ ...reconcileForm, stock_state: e.target.value })}>{['available','in_transit','quarantined','maintenance','lost','retired','reconciliation_removed'].map((v) => <option key={v}>{v}</option>)}</select></Field>
           <Field label="Physical condition"><select value={reconcileForm.physical_condition} onChange={(e) => setReconcileForm({ ...reconcileForm, physical_condition: e.target.value })}><option value="good">Good</option><option value="damaged">Damaged</option><option value="unknown">Unknown</option></select></Field>
           <Field label="Functional condition"><select value={reconcileForm.functional_condition} onChange={(e) => setReconcileForm({ ...reconcileForm, functional_condition: e.target.value })}><option value="working">Working</option><option value="not_working">Not Working</option><option value="unknown">Unknown</option></select></Field>
           <Field label="Reconciliation reason"><input value={reconcileForm.reason} onChange={(e) => setReconcileForm({ ...reconcileForm, reason: e.target.value })} required/></Field>
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save audited opening position</Button></div>
         </form>
         <div className="ol-form-note">The form refuses to move a device with an active GC / TL holder. Damaged/quarantined HHDs can move to Site IT only for repair; Site IT must receive them against the STO.</div>
+      </Panel>
+      <Panel title="Inventory reconciliation history" subtitle="Audited opening-stock additions, corrections and removals. Historical rows are retained even when a device is excluded from active inventory." action={<Button tone="secondary" onClick={loadReconciliationHistory} disabled={reconciliationHistoryLoading}>Refresh history</Button>}>
+        <div className="ol-toolbar">
+          <ScanInput value={reconciliationHistorySearch} onChange={setReconciliationHistorySearch} placeholder="Search serial / IMEI / reason"/>
+          <Button tone="secondary" onClick={loadReconciliationHistory} disabled={reconciliationHistoryLoading}>Search</Button>
+          <span className="ol-muted">{reconciliationHistory.length} events</span>
+        </div>
+        <div className="ol-simple-table"><table><thead><tr><th>Date/time</th><th>Serial</th><th>IMEI</th><th>Action</th><th>Previous position</th><th>New position</th><th>Reason</th><th>Actor</th></tr></thead><tbody>
+          {reconciliationHistory.map((r) => <tr key={r.id}><td>{when(r.performed_at)}</td><td className="ol-mono">{r.device_serial}</td><td className="ol-mono">{r.imei_number || '—'}</td><td><Pill tone={r.event_type === 'inventory_reconciliation_removed' ? 'danger' : 'info'}>{human(r.event_type)}</Pill></td><td>{r.metadata?.previous_position ? `${human(r.metadata.previous_position.owner_department)} / ${human(r.metadata.previous_position.stock_state)}` : r.from_department || '—'}</td><td>{r.metadata?.new_position ? `${human(r.metadata.new_position.owner_department)} / ${human(r.metadata.new_position.stock_state)}` : r.to_department || '—'}</td><td>{r.reason || '—'}</td><td>{r.performed_by_name || (r.performed_by ? String(r.performed_by).slice(0,8) : 'System')}</td></tr>)}
+          {!reconciliationHistory.length && !reconciliationHistoryLoading && <tr><td colSpan={8}>No reconciliation history found.</td></tr>}
+        </tbody></table></div>
       </Panel>
       <Panel title="Operations condition / repair reconciliation" subtitle="Use after inspection or repair to update condition of an unheld Operations device. This does not change site, owner department or holder.">
         <form className="ol-form-grid" onSubmit={updateOperationsCondition}>
