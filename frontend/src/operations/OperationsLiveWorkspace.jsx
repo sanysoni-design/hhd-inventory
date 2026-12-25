@@ -1193,7 +1193,7 @@ export default function OperationsLiveWorkspace() {
           <Field label="Reconciliation reason"><input value={reconcileForm.reason} onChange={(e) => setReconcileForm({ ...reconcileForm, reason: e.target.value })} required/></Field>
           <div className="ol-form-actions"><Button type="submit" disabled={busy}>Save audited opening position</Button></div>
         </form>
-        <div className="ol-form-note">The form refuses to move a device with an active GC / TL holder. Damaged/quarantined HHDs can move to Site IT only for repair; Site IT must receive them against the STO.</div>
+        <div className="ol-form-note">Removal is blocked for assigned/held devices, open HOTO, STO, repair cases, active Custodian verification or in-transit stock. Removed devices stay in the master and audit history but disappear from active inventory. Damaged/quarantined HHDs can move to Site IT only for repair against an STO.</div>
       </Panel>
       <Panel title="Inventory reconciliation history" subtitle="Audited opening-stock additions, corrections and removals. Historical rows are retained even when a device is excluded from active inventory." action={<Button tone="secondary" onClick={loadReconciliationHistory} disabled={reconciliationHistoryLoading}>Refresh history</Button>}>
         <div className="ol-toolbar">
