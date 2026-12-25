@@ -557,11 +557,17 @@ export default function OperationsLiveWorkspace() {
 
   const reconcilePosition = async (e) => {
     e.preventDefault();
+    const payload = { ...reconcileForm, site_code: reconcileForm.site_code || site };
+    if (!payload.site_code) {
+      flash('Select a site before saving the reconciliation.', 'error');
+      return;
+    }
     try {
-      await operationsApi.reconcileOpeningPosition(reconcileForm);
-      flash(`Opening position recorded for ${reconcileForm.device_serial}.`);
-      setReconcileForm((x) => ({ ...x, device_serial: '', reason: '' }));
-      await loadSiteData(site);
+      await operationsApi.reconcileOpeningPosition(payload);
+      flash(`Opening position recorded for ${payload.device_serial}.`);
+      setReconcileForm((x) => ({ ...x, site_code: payload.site_code, device_serial: '', reason: '' }));
+      await loadSiteData(payload.site_code);
+      await loadReconciliationHistory();
     } catch (e2) { flash(e2.message || 'Reconciliation failed.', 'error'); }
   };
 
