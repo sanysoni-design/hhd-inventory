@@ -34,6 +34,7 @@ BEGIN
 
   IF p_stock_state='reconciliation_removed' THEN
     IF v_before IS NULL THEN RAISE EXCEPTION 'No existing stock position found; removal is only valid for a reconciled inventory position'; END IF;
+    IF v_before->>'site_code' IS DISTINCT FROM p_site_code THEN RAISE EXCEPTION 'Cannot remove: device stock position belongs to another site'; END IF;
     IF coalesce(v_before->>'current_holder_employee_id','')<>'' OR coalesce(v_before->>'current_holder_type','')<>'' THEN
       RAISE EXCEPTION 'Cannot remove: device has an active holder. Complete HOTO/return first';
     END IF;
